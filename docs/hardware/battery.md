@@ -407,13 +407,28 @@ Framework's own addition beside the charge limit, in `battery_extender.c`.
 | `azalea`, `marigold`, `sunflower`, `dahlia`, `lotus` | ISL9241 | ISL9241 |
 | `tulip` | BQ25770 and RAA489300 | both |
 
+- The `sakura` charger answers the host over `EC_CMD_I2C_PASSTHRU` at EC
+  I²C port 3, address `0x09`, the pack's bus. Its Manufacturer ID (`0xFE`)
+  reads `0x0049` and its Device ID (`0xFF`) `0x001C`, the RAA489108's in
+  its datasheet; the ISL923x driver knows only `0x0A` and `0x0C`, the
+  ISL9237's and the ISL9238's.
 - No measured input current exists on the Laptop 13 Pro: the ISL923x
   driver reads the charger's AMON pin only through an EC ADC channel named
   `ADC_AMON_BMON`, behind `CONFIG_CMD_CHARGER_ADC_AMON_BMON`, and no
   Framework board's devicetree declares that channel. Consequence: the
   current arriving from the wall is a limit the EC set, never a reading, and
   the four ports feed one adapter node, so even a reading would not name a
-  port.
+  port. The RAA489108 has no ADC of its own: adapter and battery current
+  leave it only as the analog AMON/BMON pin and system power as PSYS, so no
+  register read stands in for the missing channel.
+- The charger's own status is readable over the passthrough, and no host
+  command returns it. Information1 (`0x3A`) carries the active control
+  loop in bits 14:13 — MaxSystemVoltage, charge current, adapter current
+  limit or input voltage — and the three PROCHOT trips; Information2
+  (`0x4D`) the operating mode in bits 7:5, the state machine in 11:8,
+  BATGONE and ACOK; Information3 (`0x90`) pass-through mode. The
+  `RAA489000_INFO2_*` decode in `isl923x.h` does not fit `0x4D` on this
+  part: its OTG state is `0111`, not `0x9`.
 - `EC_CMD_CHARGE_STATE`, `0x00A0`: its get-state sub-command copies the
   charge loop's cached values, whether a charger is attached and the pack's
   charge, both already in the block, and three charger registers holding
@@ -440,6 +455,9 @@ Framework's own addition beside the charge limit, in `battery_extender.c`.
 |---|---|
 | Charge current over seconds, pack near full | moves between 1C, 0.5C and nothing as the pack changes its request |
 | The pack's request idle at the charge limit, charging at 62 % and discharging | 18040 mV and 4640 mA in all three: the `voltage_max` of `atc,framework75w.yaml`, and 1C |
+| Charger registers while charging, uncapped and at a 50 % charge current limit | state CHARGE under the charge current loop; MaxSystemVoltage 18040 mV, ChargeCurrentLimit 4640 mA uncapped and 2320 mA capped: the pack's request, and the cap's share of it |
+| Charger registers below the charge limit | as with no limit |
+| Charger registers held at the charge limit | state VSYS under the MaxSystemVoltage loop, ChargeCurrentLimit 0, MaxSystemVoltage 7 to 10 mV above the pack and no current; just after the stop it sits at the pack's still-raised voltage, 113 mV above, and follows the pack down |
 
 ## System draw
 
@@ -505,6 +523,8 @@ Under one steady load:
   path from the block to the kernel's ACPI battery. The block's present rate
   was not read beside it.
 - Whether `psys`'s excess is an offset or a gain.
+- What sets the charger's VIN voltage loop to 2048 mV, half its 4096 mV
+  default: `sakura/src/charger.c` does not write it.
 
 ## Sources
 
@@ -540,3 +560,6 @@ Under one steady load:
   manual for registers.
 - Smart Battery Data Specification — the generic register set the gauge
   implements.
+- Renesas RAA489108 datasheet, R16DS0159EU0105 Rev.1.05 — Table 1 for the
+  register map and the IDs, Tables 22 to 24 for the Information registers;
+  it describes no ADC.
