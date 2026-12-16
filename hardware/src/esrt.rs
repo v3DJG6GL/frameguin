@@ -65,6 +65,7 @@ fn retimer_port(kind: &FrameworkGuidKind) -> Option<u8> {
         | Kind::Amd13Ryzen7040Bios
         | Kind::Amd13Ai300Bios
         | Kind::DesktopAmdAi300Bios
+        | Kind::DesktopAmdAi400Bios
         | Kind::WinUx
         | Kind::Unknown => None,
     }

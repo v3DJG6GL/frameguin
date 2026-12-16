@@ -22,7 +22,7 @@ async-io = "2"
 # Named for a device's write lock.
 async-lock = "3"
 frameguin-contract = { workspace = true }
-framework_lib = { version = "0.6.6", default-features = false, features = ["hidapi"] }
+framework_lib = { version = "0.6.7", default-features = false, features = ["hidapi"] }
 hidapi = "2"
 # Already in the tree via framework_lib; named for the GPIO character
 # device's ioctls, which no safe wrapper here would be smaller than.

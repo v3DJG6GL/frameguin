@@ -481,8 +481,9 @@ into the machine is stated for the kind of device and what it does, not for
 the product it was read from.
 
 - The daemon opens `Ec` behind the DMI vendor check, never constructing it
-  speculatively: `CrosEc::new()` panics outright where `framework_lib`
-  finds no driver. Nothing the EC answers for is detected there; the
+  speculatively: without `/dev/cros_ec`, `framework_lib` falls back to raw
+  port I/O, where a non-Framework EC spin-waits every command to a timeout.
+  Nothing the EC answers for is detected there; the
   devices reached over HID — the haptic touchpad, the touch panel — detect
   themselves outside it.
 - A value the EC is a second writer for cannot be shown from what was last

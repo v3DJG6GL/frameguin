@@ -39,9 +39,12 @@ Every heading in the file appears here.
 
 ## Opening the EC
 
-- `framework_lib`'s `CrosEc::new` takes the first available driver and
-  panics where the list is empty, an aarch64 machine with no `/dev/cros_ec`
-  for one. `Ec::open` constructs it only where `Board::is_framework` holds.
+- `framework_lib`'s `CrosEc::new` takes the first available driver. Where
+  the list is empty, an aarch64 machine with no `/dev/cros_ec` for one,
+  every command fails with "No EC driver available"; on x86_64 without
+  `/dev/cros_ec` the first driver is raw port I/O, where a non-Framework EC
+  spin-waits every command to a timeout. `Ec::open` constructs it only
+  where `Board::is_framework` holds.
 - `Ec` is the one holder of the `CrosEc`, behind a mutex that does not
   re-enter; its module doc carries the lock discipline.
 

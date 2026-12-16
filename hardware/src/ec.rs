@@ -212,12 +212,9 @@ fn remembered<T: Clone>(slot: &OnceLock<Option<T>>, read: impl FnOnce() -> Optio
 }
 
 impl Ec {
-    /// The EC, and None on a `board` that is not this hardware. `CrosEc::new()`
-    /// panics outright when `framework_lib` finds no driver (an empty driver
-    /// list on e.g. aarch64 without `/dev/cros_ec`), so the vendor check is
-    /// what keeps it from being constructed there rather than a courtesy.
-    /// Without `/dev/cros_ec` `framework_lib` also falls back to raw port
-    /// I/O, where a non-Framework EC spin-waits every command to a timeout.
+    /// The EC, and None on a `board` that is not this hardware. Without
+    /// `/dev/cros_ec` `framework_lib` falls back to raw port I/O, where a
+    /// non-Framework EC spin-waits every command to a timeout.
     pub(crate) fn open(board: &Board) -> Option<Self> {
         board.is_framework().then(|| Self {
             driver: Mutex::new(CrosEc::new()),
