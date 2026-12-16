@@ -27,6 +27,7 @@ pub(crate) const fn spellings(platform: Platform) -> &'static [&'static str] {
         Platform::Laptop16Amd7040 => &["Laptop 16 (AMD Ryzen 7040 Series)"],
         Platform::Laptop16AmdAi300 => &["Laptop 16 (AMD Ryzen AI 300 Series)"],
         Platform::DesktopAmdAiMax300 => &["Desktop (AMD Ryzen AI Max 300 Series)"],
+        Platform::DesktopAmdAiMax400 => &["Desktop (AMD Ryzen AI Max 400 Series)"],
         Platform::Unknown => &[],
     }
 }
@@ -54,6 +55,10 @@ mod tests {
             Platform::Laptop13ProUltra3
         );
         assert_eq!(of("Laptop"), Platform::Laptop13Gen11);
+        assert_eq!(
+            of("Desktop (AMD Ryzen AI Max 400 Series)"),
+            Platform::DesktopAmdAiMax400
+        );
     }
 
     #[test]

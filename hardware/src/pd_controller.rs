@@ -115,7 +115,7 @@ pub(crate) fn controllers(platform: Platform) -> &'static [(u8, u16)] {
         | Platform::Laptop13ProUltra3
         | Platform::Laptop16Amd7040
         | Platform::Laptop16AmdAi300 => &[(1, 0x42), (2, 0x40)],
-        Platform::DesktopAmdAiMax300 => &[(1, 0x08)],
+        Platform::DesktopAmdAiMax300 | Platform::DesktopAmdAiMax400 => &[(1, 0x08)],
         Platform::Unknown => &[],
     }
 }
@@ -145,6 +145,7 @@ pub(crate) fn bay(platform: Platform, ec: &dyn PdPorts) -> Bay {
         | Platform::Laptop12Gen13
         | Platform::Laptop12Core3
         | Platform::DesktopAmdAiMax300
+        | Platform::DesktopAmdAiMax400
         | Platform::Unknown => return Bay::None,
     };
     match bay::ccg8s(ec, bus) {

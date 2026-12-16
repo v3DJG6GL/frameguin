@@ -179,6 +179,11 @@ fn mainboard(platform: Platform) -> Option<Catalog> {
                 "https://frame.work/products/framework-desktop-mainboard-amd-ryzen-ai-max-300-series",
             ),
         )),
+        Platform::DesktopAmdAiMax400 => Some(varied(
+            "Desktop Mainboard",
+            "AMD Ryzen AI Max 400 Series",
+            Some("https://frame.work/products/desktop-mainboard-amd-aimax400"),
+        )),
         Platform::Unknown => None,
     }
 }
@@ -929,6 +934,12 @@ mod tests {
                 Some(
                     "https://frame.work/products/framework-desktop-mainboard-amd-ryzen-ai-max-300-series",
                 ),
+            ),
+            (
+                Platform::DesktopAmdAiMax400,
+                "Desktop Mainboard",
+                "AMD Ryzen AI Max 400 Series",
+                Some("https://frame.work/products/desktop-mainboard-amd-aimax400"),
             ),
         ];
         for (platform, model, variant, url) in listings {

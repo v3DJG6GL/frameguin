@@ -112,6 +112,7 @@ chassis variant of the 13 rather than a series of its own.
 | `product_name` | Variant |
 |---|---|
 | `Desktop (AMD Ryzen AI Max 300 Series)` | AMD Ryzen AI Max 300 Series |
+| `Desktop (AMD Ryzen AI Max 400 Series)` | AMD Ryzen AI Max 400 Series |
 
 A variant stops at the processor generation. Where a board is sold in more
 than one processor configuration, the name does not distinguish them, and the

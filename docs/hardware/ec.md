@@ -117,7 +117,11 @@ default branch, `framework-readme`:
 | Laptop 16, AMD Ryzen 7000 Series | `lotus` | `fwk-lotus-azalea-*` on its 3.x line, `fwk-tulip-*` from 4.0.0 | `LAPTOP_16` |
 | Laptop 16, AMD Ryzen AI 300 | `tulip` | `fwk-tulip-*` | `LAPTOP_16` |
 | Desktop, AMD Ryzen AI Max 300 | `dogwood` | `fwk-dogwood-*` | `FRAMEWORK_MINI_PC`, in `desktop_program.conf` |
+| Desktop, AMD Ryzen AI Max 400 | `dogwood`, inferred | none published | |
 
+- The Desktop with AMD Ryzen AI Max 400 is taken to run the 300's EC:
+  `framework_lib` gives it the same PD controller, and no branch or README
+  names its EC.
 - The tree branches per board and per snapshot, the branch name ending in a
   number or a date that changes with each; no branch holds every board. A
   `sakura` checkout carries the `azalea`, `marigold`, `sunflower`, `lotus`

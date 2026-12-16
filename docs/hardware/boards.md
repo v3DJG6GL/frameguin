@@ -23,7 +23,8 @@ the branches `fwk-marigold-22606`, `fwk-lotus-azalea-19573`,
 two lines, the second `dahlia`'s too), `fwk-tulip-29169` (`lotus` on its
 4.x line, and `tulip`), `fwk-hx20-hx30-4410` and `fwk-dogwood-27111`. A
 cell holds for firmware built from that branch, and the section a row
-links to carries why.
+links to carries why. The `dogwood` column stands for the Desktop with AMD
+Ryzen AI Max 400 too, by inference.
 
 | Cell | Means |
 |---|---|

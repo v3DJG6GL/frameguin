@@ -667,7 +667,7 @@ impl Charger for Ec {
 const fn keeps_power_led_level(platform: Platform) -> bool {
     match platform {
         // `dogwood` has no BBRAM region to keep the level in.
-        Platform::DesktopAmdAiMax300 => false,
+        Platform::DesktopAmdAiMax300 | Platform::DesktopAmdAiMax400 => false,
         Platform::Laptop13Gen11
         | Platform::Laptop13Gen12
         | Platform::Laptop13Gen13
@@ -698,6 +698,7 @@ pub(crate) const fn follows_power_led_auto(platform: Platform) -> bool {
         | Platform::Laptop16Amd7040
         | Platform::Laptop16AmdAi300
         | Platform::DesktopAmdAiMax300
+        | Platform::DesktopAmdAiMax400
         | Platform::Unknown => true,
     }
 }
@@ -715,6 +716,7 @@ const fn pre_zephyr(platform: Platform) -> bool {
         | Platform::Laptop16Amd7040
         | Platform::Laptop16AmdAi300
         | Platform::DesktopAmdAiMax300
+        | Platform::DesktopAmdAiMax400
         | Platform::Unknown => false,
     }
 }

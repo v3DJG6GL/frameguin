@@ -89,6 +89,7 @@ pub enum Platform {
     Laptop16Amd7040,
     Laptop16AmdAi300,
     DesktopAmdAiMax300,
+    DesktopAmdAiMax400,
     /// Any machine that is not this hardware, and any Framework board this
     /// build does not list.
     #[default]
@@ -108,7 +109,7 @@ pub enum Series {
 impl Platform {
     /// The set as `hardware` scans it to turn a DMI product name back into
     /// a board.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Laptop13Gen11,
         Self::Laptop13Gen12,
         Self::Laptop13Gen13,
@@ -121,6 +122,7 @@ impl Platform {
         Self::Laptop16Amd7040,
         Self::Laptop16AmdAi300,
         Self::DesktopAmdAiMax300,
+        Self::DesktopAmdAiMax400,
         Self::Unknown,
     ];
 
@@ -137,7 +139,7 @@ impl Platform {
             | Self::Laptop13ProUltra3 => Some(Series::Laptop13),
             Self::Laptop12Gen13 | Self::Laptop12Core3 => Some(Series::Laptop12),
             Self::Laptop16Amd7040 | Self::Laptop16AmdAi300 => Some(Series::Laptop16),
-            Self::DesktopAmdAiMax300 => Some(Series::Desktop),
+            Self::DesktopAmdAiMax300 | Self::DesktopAmdAiMax400 => Some(Series::Desktop),
             Self::Unknown => None,
         }
     }
@@ -1656,6 +1658,7 @@ mod tests {
         assert_eq!(Platform::Laptop12Core3.series(), Some(Series::Laptop12));
         assert_eq!(Platform::Laptop16AmdAi300.series(), Some(Series::Laptop16));
         assert_eq!(Platform::DesktopAmdAiMax300.series(), Some(Series::Desktop));
+        assert_eq!(Platform::DesktopAmdAiMax400.series(), Some(Series::Desktop));
         assert_eq!(Platform::Unknown.series(), None);
     }
 
