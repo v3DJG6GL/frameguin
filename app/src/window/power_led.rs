@@ -1,6 +1,7 @@
 //! The Power Button LED group: a combo over the levels the board has, and the
 //! slider its Custom row reveals.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -23,6 +24,9 @@ pub(crate) type PowerLed = power_led::PowerLed<Bus>;
 pub(crate) struct Group {
     pub(crate) widget: adw::PreferencesGroup,
     combo: adw::ComboRow,
+    /// Where a declined turn-off puts the combo back: its position after the
+    /// last successful reading.
+    shown: Cell<u32>,
     scale: gtk::Scale,
     custom_row: adw::ActionRow,
 }
@@ -50,6 +54,7 @@ impl Group {
         Self {
             widget,
             combo,
+            shown: Cell::new(gtk::INVALID_LIST_POSITION),
             scale,
             custom_row,
         }
@@ -88,6 +93,7 @@ impl Group {
             select_row(&self.combo, |selected| {
                 LevelRows::new(control.levels()).row(snapshot.level, selected, custom)
             });
+            self.shown.set(self.combo.selected());
         });
     }
 
@@ -124,18 +130,20 @@ impl Group {
             |ui, control, level| {
                 let percent = scale_percent(ui.power_led.scale.value());
                 async move {
+                    let group = &ui.power_led;
                     if level == PowerLedLevel::Custom {
                         write_brightness(&ui, &control, percent).await;
                         return;
                     }
-                    let wanted = level != PowerLedLevel::Off
-                        || ui
-                            .may_turn_off(&ui.power_led.combo, TurnOff::PowerLed)
-                            .await;
-                    if wanted && let Err(e) = control.set_level(level).await {
+                    if level == PowerLedLevel::Off
+                        && !ui.may_turn_off(&group.combo, TurnOff::PowerLed).await
+                    {
+                        ui.guard
+                            .sync(|| group.combo.set_selected(group.shown.get()));
+                    } else if let Err(e) = control.set_level(level).await {
                         ui.toast_error("Setting the power button LED level", e);
                     }
-                    ui.power_led.reload(&ui, &control, Custom::Rederive).await;
+                    group.reload(&ui, &control, Custom::Rederive).await;
                 }
             },
         );
