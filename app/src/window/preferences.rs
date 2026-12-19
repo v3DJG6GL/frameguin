@@ -6,10 +6,11 @@ use std::rc::Rc;
 use adw::prelude::*;
 use frameguin_contract::DeviceError;
 use frameguin_wire::from_bus_error;
+use gtk4 as gtk;
 use gtk4::gio;
 
 use super::Ui;
-use crate::dangerous::Dangerous;
+use crate::confirm::Confirmations;
 use crate::synced::{connect_switch, show_switch};
 use crate::{autostart, failure};
 
@@ -29,11 +30,11 @@ pub(super) struct Group {
     /// The daemon's restore switch, which is no control: it belongs to no
     /// device and is set through the root interface.
     restore: adw::SwitchRow,
-    dangerous: adw::SwitchRow,
+    reset: gtk::Button,
 }
 
 impl Group {
-    pub(super) fn build(allowed: &Dangerous) -> Self {
+    pub(super) fn build() -> Self {
         let autostart_row = adw::SwitchRow::builder()
             .title("Start at login")
             .subtitle("Show only the tray icon until opened")
@@ -47,23 +48,28 @@ impl Group {
         let group = adw::PreferencesGroup::new();
         group.add(&autostart_row);
         group.add(&restore);
-        let dangerous = adw::SwitchRow::builder()
-            .title("Allow potentially dangerous actions")
-            .subtitle("Turning off an LED, a USB-C port or the input deck")
-            .active(allowed.allowed())
+        let reset = gtk::Button::builder()
+            .label("Reset")
+            .valign(gtk::Align::Center)
             .build();
-        let safety = adw::PreferencesGroup::new();
-        safety.add(&dangerous);
+        let reset_row = adw::ActionRow::builder()
+            .title("Hidden confirmations")
+            .subtitle("Ask again before turning things off")
+            .activatable_widget(&reset)
+            .build();
+        reset_row.add_suffix(&reset);
+        let confirmations = adw::PreferencesGroup::new();
+        confirmations.add(&reset_row);
         let page = adw::PreferencesPage::new();
         page.add(&group);
-        page.add(&safety);
+        page.add(&confirmations);
         let dialog = adw::PreferencesDialog::new();
         dialog.add(&page);
         Self {
             dialog,
             autostart: autostart_row,
             restore,
-            dangerous,
+            reset,
         }
     }
 
@@ -79,7 +85,7 @@ impl Group {
         &self,
         app: &adw::Application,
         window: &adw::ApplicationWindow,
-        allowed: &Rc<Dangerous>,
+        confirmations: &Rc<Confirmations>,
     ) {
         let dialog = self.dialog.clone();
         let open = gio::ActionEntry::builder(ACTION)
@@ -97,10 +103,16 @@ impl Group {
             }
         });
 
-        let (dialog, allowed) = (self.dialog.clone(), allowed.clone());
-        self.dangerous.connect_active_notify(move |row| {
-            if let Err(e) = allowed.set(row.is_active()) {
-                dialog.add_toast(failure::toast(&setting(row), e));
+        let reset = self.reset.downgrade();
+        confirmations.watch(move |hidden| {
+            if let Some(reset) = reset.upgrade() {
+                reset.set_sensitive(hidden);
+            }
+        });
+        let (dialog, confirmations) = (self.dialog.clone(), confirmations.clone());
+        self.reset.connect_clicked(move |_| {
+            if let Err(e) = confirmations.reset() {
+                dialog.add_toast(failure::toast("Resetting the hidden confirmations", e));
             }
         });
     }

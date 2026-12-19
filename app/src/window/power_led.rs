@@ -11,6 +11,7 @@ use frameguin_modelview::rows::Custom;
 use frameguin_wire::Bus;
 use gtk4 as gtk;
 
+use crate::confirm::TurnOff;
 use crate::synced::{connect_combo, string_list};
 use crate::window::Ui;
 use crate::window::widgets::{
@@ -80,7 +81,7 @@ impl Group {
     /// back, and makes them usable — a row is only ever filled from a read
     /// that succeeded.
     fn show(&self, ui: &Ui, control: &PowerLed, snapshot: Snapshot, custom: Custom) {
-        ui.guard.sync(|| {
+        ui.guard.sync_unasked(&self.combo, || {
             self.scale.set_value(f64::from(snapshot.percent));
             self.scale.set_sensitive(true);
             self.combo.set_sensitive(true);
@@ -103,10 +104,6 @@ impl Group {
     }
 
     pub(crate) fn connect(&self, ui: &Rc<Ui>, control: &Rc<PowerLed>) {
-        let rows = LevelRows::new(control.levels());
-        ui.dangerous.lock_rows(&self.combo, move |row| {
-            rows.at(row) == Some(PowerLedLevel::Off)
-        });
         // Only reachable while the combo sits on Custom.
         connect_slider_writes(
             ui,
@@ -131,11 +128,11 @@ impl Group {
                         write_brightness(&ui, &control, percent).await;
                         return;
                     }
-                    if level == PowerLedLevel::Off && !ui.dangerous.allowed() {
-                        ui.power_led.reload(&ui, &control, Custom::Rederive).await;
-                        return;
-                    }
-                    if let Err(e) = control.set_level(level).await {
+                    let wanted = level != PowerLedLevel::Off
+                        || ui
+                            .may_turn_off(&ui.power_led.combo, TurnOff::PowerLed)
+                            .await;
+                    if wanted && let Err(e) = control.set_level(level).await {
                         ui.toast_error("Setting the power button LED level", e);
                     }
                     ui.power_led.reload(&ui, &control, Custom::Rederive).await;

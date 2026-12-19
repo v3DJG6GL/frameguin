@@ -15,12 +15,13 @@ use frameguin_model::deck::{self, DeckLoad};
 use frameguin_model::reading::Request;
 use frameguin_modelview::chassis::{
     DECK_RESET_SUBTITLE, chassis_summary, deck_label, deck_mode_at, deck_mode_labels,
-    deck_mode_row, force_off_warning, open_now_label, times_label,
+    deck_mode_row, open_now_label, times_label,
 };
 use frameguin_wire::Bus;
 use gtk4 as gtk;
 
 use super::{Section, Sidebar, Writes};
+use crate::confirm::TurnOff;
 use crate::reading::Feed;
 use crate::report::value;
 use crate::synced::{combo_selection, connect_button, connect_combo, string_list};
@@ -55,7 +56,7 @@ pub(super) fn add(
         if let (Some(state), Some(deck)) = (reading.deck, &deck) {
             deck.state.set_label(deck_label(state));
             deck.shown.set(deck_mode_row(state));
-            writes.sync(&deck.mode, || {
+            writes.guard.sync_unasked(&deck.mode, || {
                 deck.mode.set_selected(combo_selection(deck.shown.get()));
                 deck.mode.set_sensitive(true);
             });
@@ -85,9 +86,6 @@ impl Deck {
             .sensitive(false)
             .build();
         group.add(&mode);
-        writes
-            .dangerous
-            .lock_rows(&mode, |row| deck_mode_at(row) == Some(DeckMode::ForceOff));
         let reset = gtk::Button::builder()
             .label("Reset")
             .valign(gtk::Align::Center)
@@ -116,13 +114,7 @@ impl Deck {
                         return;
                     };
                     if wanted == DeckMode::ForceOff
-                        && !writes
-                            .may_turn_off(
-                                &combo,
-                                "Turn the Input Deck Off?",
-                                force_off_warning(load),
-                            )
-                            .await
+                        && !writes.may_turn_off(&combo, TurnOff::Deck(load)).await
                     {
                         writes
                             .guard

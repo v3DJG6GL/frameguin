@@ -8,20 +8,46 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::glib;
 
-/// Set while widgets are being moved to mirror the hardware; a clone is the
-/// same guard.
+/// One per window; a clone is the same guard.
 #[derive(Clone, Default)]
-pub(crate) struct Guard(Rc<Cell<bool>>);
+pub(crate) struct Guard(Rc<State>);
+
+#[derive(Default)]
+struct State {
+    /// Set while widgets are being moved to mirror the hardware.
+    syncing: Cell<bool>,
+    /// The widget a dialog is asking about, which already shows the choice.
+    asking: glib::WeakRef<gtk::Widget>,
+}
 
 impl Guard {
     pub(crate) fn sync(&self, update: impl FnOnce()) {
-        self.0.set(true);
+        self.0.syncing.set(true);
         update();
-        self.0.set(false);
+        self.0.syncing.set(false);
+    }
+
+    /// Moves `widget` to match a reading, unless a dialog is asking about it:
+    /// the reading still has the value from before the choice.
+    pub(crate) fn sync_unasked(&self, widget: &impl IsA<gtk::Widget>, update: impl FnOnce()) {
+        if self.0.asking.upgrade().as_ref() != Some(widget.upcast_ref()) {
+            self.sync(update);
+        }
+    }
+
+    pub(crate) async fn asking(
+        &self,
+        widget: &impl IsA<gtk::Widget>,
+        question: impl Future<Output = bool>,
+    ) -> bool {
+        self.0.asking.set(Some(widget.upcast_ref()));
+        let answer = question.await;
+        self.0.asking.set(None);
+        answer
     }
 
     pub(crate) fn syncing(&self) -> bool {
-        self.0.get()
+        self.0.syncing.get()
     }
 }
 
@@ -71,7 +97,7 @@ impl Switch for gtk::Switch {
 /// Made usable here because a switch is only ever filled from a read that
 /// succeeded.
 pub(crate) fn show_switch(guard: &Guard, switch: &impl Switch, active: bool) {
-    guard.sync(|| {
+    guard.sync_unasked(switch, || {
         switch.show_active(active);
         switch.set_sensitive(true);
     });

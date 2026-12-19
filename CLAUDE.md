@@ -359,22 +359,20 @@ it and the non-obvious constraints.
   same kind — so each re-reads after every write rather than capturing
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
-  works. Forcing the deck off asks first, since on a Laptop 16 it takes
-  the keyboard that would undo it, and so does turning a port off, which
-  outlives a restart and leaves the socket looking broken. Everything
-  else here would have to capture a value before the write or re-read after
-  it, for a stale row that outlives nothing worse than the next reload.
-- What a slip could leave hard to undo — an LED, a USB-C port or the input
-  deck turned off — is offered only while the Preferences switch
-  `dangerous.rs` holds allows it. Only the turning off is locked, so a
-  widget already showing off stays usable and nothing is left stuck there.
-  The widget draws the lock — a switch that is on held insensitive, a
-  combo's row dimmed and unpickable — and the handler decides it, refusing
-  the write before it calls the daemon: a switch just turned on stays
-  sensitive until its re-read lands, so sensitivity alone lets a second
-  click through. The switch is the app's own, kept in the user's config
-  directory; the daemon knows nothing of it, and polkit stays the
-  authorization. Nothing checks that a handler asks.
+  works. Everything else here would have to capture a value before the
+  write or re-read after it, for a stale row that outlives nothing worse
+  than the next reload.
+- Turning off what the user may miss — an LED, a USB-C port or the input
+  deck — asks first, in a dialog saying what goes with it: an LED takes
+  its warnings along, a port stays off through a restart and looks broken,
+  the deck on a Laptop 16 takes the keyboard that would undo it. Only the
+  turning off asks, so nothing stands between the user and putting it
+  back. `confirm.rs` holds the dialog and which of the questions the user
+  has hidden, one record per control, since hiding the LED's says nothing
+  of the deck's; Preferences brings them all back at once. The record is
+  the app's own, kept in the user's config directory; the daemon knows
+  nothing of it, and polkit stays the authorization. Nothing checks that a
+  handler asks.
 - The tray holds what gets changed on the move or several times a day — the
   charging, the touchscreen — and leaves a setting picked once and kept, such
   as an LED's level, to the window. It offers one item per control, not

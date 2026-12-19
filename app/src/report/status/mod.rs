@@ -26,8 +26,8 @@ use gtk4::glib;
 
 pub(crate) use self::layers::style;
 use super::{Shell, collapse_when_narrow, headed};
+use crate::confirm::{Confirmations, TurnOff};
 use crate::daemon::Daemon;
-use crate::dangerous::Dangerous;
 use crate::failure;
 use crate::reading::{Feed, show_while_mapped};
 use crate::synced::Guard;
@@ -83,10 +83,11 @@ fn targeted(parameter: Option<&glib::Variant>) -> Option<Target> {
 pub(super) fn action(
     daemon: Rc<Daemon>,
     feed: Rc<Feed>,
-    dangerous: Rc<Dangerous>,
+    confirmations: Rc<Confirmations>,
 ) -> gio::ActionEntry<adw::Application> {
-    let fill =
-        move |shell: Shell, window: &adw::Window| build(shell, window, &daemon, &feed, &dangerous);
+    let fill = move |shell: Shell, window: &adw::Window| {
+        build(shell, window, &daemon, &feed, &confirmations)
+    };
     gio::ActionEntry::builder(ACTION)
         .parameter_type(Some(glib::VariantTy::STRING))
         .activate(move |app: &adw::Application, _, parameter| {
@@ -101,7 +102,7 @@ fn build(
     window: &adw::Window,
     daemon: &Rc<Daemon>,
     feed: &Rc<Feed>,
-    dangerous: &Rc<Dangerous>,
+    confirmations: &Rc<Confirmations>,
 ) -> adw::NavigationSplitView {
     let (sidebar, split) = Sidebar::new();
     collapse_when_narrow(window, &split, SIDEBAR_WIDTH + f64::from(CONTENT_WIDTH));
@@ -116,14 +117,13 @@ fn build(
 
     let daemon = daemon.clone();
     let feed = feed.clone();
-    let dangerous = dangerous.clone();
+    let confirmations = confirmations.clone();
     glib::spawn_future_local(async move {
         let writes = Rc::new(Writes {
             guard: Guard::default(),
-            dangerous,
+            confirmations,
             toasts: shell.toasts.downgrade(),
             feed: Rc::downgrade(&feed),
-            asking: glib::WeakRef::new(),
         });
         fill(&sidebar, &daemon, &feed, &shell, &writes).await;
         sidebar.pages.set_opacity(1.0);
@@ -207,49 +207,21 @@ async fn fill(
 /// What a control on a page writes through, one for the window.
 struct Writes {
     guard: Guard,
-    dangerous: Rc<Dangerous>,
+    confirmations: Rc<Confirmations>,
     /// Weak: an ancestor of every control whose handler holds this.
     toasts: glib::WeakRef<adw::ToastOverlay>,
     /// Weak: closures on page controls hold `Writes` while the feed owns those
     /// views' subscriptions.
     feed: std::rc::Weak<Feed>,
-    /// The widget a dialog is asking about, which already shows the choice.
-    asking: glib::WeakRef<gtk::Widget>,
 }
 
 impl Writes {
-    /// Whether to go on with a write that leaves something off until it is
-    /// turned back on: refused while Preferences locks it, and asked about
-    /// otherwise.
-    async fn may_turn_off(
-        &self,
-        widget: &impl IsA<gtk::Widget>,
-        heading: &str,
-        warning: &str,
-    ) -> bool {
-        const TURN_OFF: &str = "off";
-        const CANCEL: &str = "cancel";
-        if !self.dangerous.allowed() {
-            return false;
-        }
-        let dialog = adw::AlertDialog::new(Some(heading), Some(warning));
-        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, "_Turn Off")]);
-        dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some(CANCEL));
-        dialog.set_close_response(CANCEL);
-        self.asking.set(Some(widget.upcast_ref()));
-        let response = dialog.choose_future(Some(widget)).await;
-        self.asking.set(None);
-        // Preferences can lock it again while the dialog is up.
-        response == TURN_OFF && self.dangerous.allowed()
-    }
-
-    /// Moves `widget` to match a reading, unless a dialog is asking about it:
-    /// the reading still has the value from before the choice.
-    fn sync(&self, widget: &impl IsA<gtk::Widget>, update: impl FnOnce()) {
-        if self.asking.upgrade().as_ref() != Some(widget.upcast_ref()) {
-            self.guard.sync(update);
-        }
+    async fn may_turn_off(&self, widget: &impl IsA<gtk::Widget>, what: TurnOff) -> bool {
+        self.confirmations
+            .ask(&self.guard, widget, what, |attempt, e| {
+                self.toast_error(attempt, e);
+            })
+            .await
     }
 
     fn toast_error(&self, attempt: &str, error: impl Into<DeviceError>) {

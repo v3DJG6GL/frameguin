@@ -33,8 +33,8 @@ use frameguin_wire::Bus;
 use gtk4 as gtk;
 use gtk4::gio;
 
+use crate::confirm::{Confirmations, TurnOff};
 use crate::daemon::Daemon;
-use crate::dangerous::Dangerous;
 use crate::failure::{self, Notifier};
 use crate::reading::Feed;
 use crate::report::{parts, status};
@@ -63,7 +63,7 @@ pub(crate) struct Ui {
     tray: Option<ksni::blocking::Handle<TrayIcon>>,
     daemon: Rc<Daemon>,
     feed: Rc<Feed>,
-    dangerous: Rc<Dangerous>,
+    confirmations: Rc<Confirmations>,
 }
 
 impl Ui {
@@ -73,6 +73,14 @@ impl Ui {
 
     fn toast_error(&self, attempt: &str, error: impl Into<DeviceError>) {
         self.toasts.add_toast(failure::toast(attempt, error));
+    }
+
+    async fn may_turn_off(&self, widget: &impl IsA<gtk::Widget>, what: TurnOff) -> bool {
+        self.confirmations
+            .ask(&self.guard, widget, what, |attempt, e| {
+                self.toast_error(attempt, e);
+            })
+            .await
     }
 
     fn sync_tray(&self, values: TrayValues) {
@@ -402,7 +410,7 @@ pub(crate) fn build_window(
     tray: Option<ksni::blocking::Handle<TrayIcon>>,
     daemon: Rc<Daemon>,
     feed: Rc<Feed>,
-    dangerous: Rc<Dangerous>,
+    confirmations: Rc<Confirmations>,
 ) -> (adw::ApplicationWindow, Rc<Ui>) {
     let battery = battery::Group::build();
     let touchpad = touchpad::Group::build();
@@ -422,7 +430,7 @@ pub(crate) fn build_window(
         .map(|kind| add_tab(&stack, kind, &widgets_for))
         .collect();
 
-    let preferences = preferences::Group::build(&dangerous);
+    let preferences = preferences::Group::build();
 
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
@@ -484,10 +492,10 @@ pub(crate) fn build_window(
         tray,
         daemon,
         feed,
-        dangerous,
+        confirmations,
     });
 
-    ui.preferences.attach(app, &window, &ui.dangerous);
+    ui.preferences.attach(app, &window, &ui.confirmations);
     fill::attach(&window, &ui, empty);
 
     let resized_ui = ui.clone();
