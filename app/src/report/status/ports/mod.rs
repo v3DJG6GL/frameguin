@@ -43,7 +43,7 @@ use super::{Answer, Sidebar, Target, Writes};
 use crate::dangerous::LOCKED;
 use crate::reading::{Feed, show_while_mapped};
 use crate::report::value_row;
-use crate::synced::connect_switch;
+use crate::synced::{Switch, connect_switch};
 
 const PORTS: &str = "Ports";
 
@@ -154,6 +154,8 @@ impl PortSwitch {
                         this.show();
                         return;
                     }
+                    // The reading after the write makes it usable again.
+                    switch.set_sensitive(false);
                     let detected = enabled.then_some(PARTNER_DETECTED);
                     let written =
                         writes.written(switch, detected, || control.set_enabled(index, enabled));
@@ -182,7 +184,7 @@ impl PortSwitch {
             let note = switch_note(on, locked, refusal);
             self.info.set_visible(note.is_some());
             self.note.set_label(note.unwrap_or_default());
-            self.switch.set_active(on);
+            self.switch.show_active(on);
             self.switch.set_sensitive(refusal.is_none() && !locked);
         });
     }

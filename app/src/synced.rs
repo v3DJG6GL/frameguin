@@ -30,6 +30,14 @@ pub(crate) trait Switch: IsA<gtk::Widget> {
     fn is_active(&self) -> bool;
     fn set_active(&self, active: bool);
     fn connect_active_notify<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId;
+
+    /// GTK changes the value only once a click's slide ends, and setting the
+    /// value it still has cancels the slide with the knob where it got to.
+    fn show_active(&self, active: bool) {
+        if self.is_active() != active {
+            self.set_active(active);
+        }
+    }
 }
 
 impl Switch for adw::SwitchRow {
@@ -64,7 +72,7 @@ impl Switch for gtk::Switch {
 /// succeeded.
 pub(crate) fn show_switch(guard: &Guard, switch: &impl Switch, active: bool) {
     guard.sync(|| {
-        switch.set_active(active);
+        switch.show_active(active);
         switch.set_sensitive(true);
     });
 }
