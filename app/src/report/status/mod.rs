@@ -25,7 +25,6 @@ use gtk4::gio;
 use gtk4::glib;
 
 pub(crate) use self::layers::style;
-use self::ports::CONTENT_WIDTH;
 use super::{Shell, collapse_when_narrow, headed};
 use crate::daemon::Daemon;
 use crate::dangerous::Dangerous;
@@ -39,6 +38,8 @@ pub(crate) const ACTION: &str = "status";
 const TITLE: &str = "Readings";
 
 const SIDEBAR_WIDTH: f64 = 260.0;
+
+const CONTENT_WIDTH: i32 = 420;
 
 /// Only the window holds the rows a target is settled against, so the
 /// application action forwards its target to this action on the window.
@@ -122,6 +123,7 @@ fn build(
             dangerous,
             toasts: shell.toasts.downgrade(),
             feed: Rc::downgrade(&feed),
+            asking: glib::WeakRef::new(),
         });
         fill(&sidebar, &daemon, &feed, &shell, &writes).await;
         sidebar.pages.set_opacity(1.0);
@@ -211,9 +213,45 @@ struct Writes {
     /// Weak: closures on page controls hold `Writes` while the feed owns those
     /// views' subscriptions.
     feed: std::rc::Weak<Feed>,
+    /// The widget a dialog is asking about, which already shows the choice.
+    asking: glib::WeakRef<gtk::Widget>,
 }
 
 impl Writes {
+    /// Whether to go on with a write that leaves something off until it is
+    /// turned back on: refused while Preferences locks it, and asked about
+    /// otherwise.
+    async fn may_turn_off(
+        &self,
+        widget: &impl IsA<gtk::Widget>,
+        heading: &str,
+        warning: &str,
+    ) -> bool {
+        const TURN_OFF: &str = "off";
+        const CANCEL: &str = "cancel";
+        if !self.dangerous.allowed() {
+            return false;
+        }
+        let dialog = adw::AlertDialog::new(Some(heading), Some(warning));
+        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, "_Turn Off")]);
+        dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some(CANCEL));
+        dialog.set_close_response(CANCEL);
+        self.asking.set(Some(widget.upcast_ref()));
+        let response = dialog.choose_future(Some(widget)).await;
+        self.asking.set(None);
+        // Preferences can lock it again while the dialog is up.
+        response == TURN_OFF && self.dangerous.allowed()
+    }
+
+    /// Moves `widget` to match a reading, unless a dialog is asking about it:
+    /// the reading still has the value from before the choice.
+    fn sync(&self, widget: &impl IsA<gtk::Widget>, update: impl FnOnce()) {
+        if self.asking.upgrade().as_ref() != Some(widget.upcast_ref()) {
+            self.guard.sync(update);
+        }
+    }
+
     fn toast_error(&self, attempt: &str, error: impl Into<DeviceError>) {
         if let Some(toasts) = self.toasts.upgrade() {
             toasts.add_toast(failure::toast(attempt, error));

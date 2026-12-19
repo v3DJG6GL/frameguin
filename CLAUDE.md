@@ -348,10 +348,11 @@ it and the non-obvious constraints.
   took. Correct it where both hold: the prior value is recoverable without a
   read, and the wrong assertion is one a reader acts on rather than merely
   looks at. The touchscreen, the restore switch and a USB-C port's switch
-  are the cases that meet them, a switch's prior value being its negation —
-  the touchscreen's wrong claim is "touch is off", the restore switch's that
-  a setting will come back after a restart, a port's whether anything
-  plugged into it is powered. The two EC LEDs
+  are the cases that meet them, a switch's prior value being its negation,
+  or for a port what the last reading says — the touchscreen's wrong claim
+  is "touch is off", the restore switch's that a setting will come back
+  after a restart, a port's whether anything plugged into it is powered.
+  The two EC LEDs
   meet the second and not the first — a level the kernel would not hand
   the power LED back for reads as Off, a charging LED the kernel took half
   a handover for is lit on neither account, and "lit" is a claim of the
@@ -359,7 +360,8 @@ it and the non-obvious constraints.
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
   works. Forcing the deck off asks first, since on a Laptop 16 it takes
-  the keyboard that would undo it. Everything
+  the keyboard that would undo it, and so does turning a port off, which
+  outlives a restart and leaves the socket looking broken. Everything
   else here would have to capture a value before the write or re-read after
   it, for a stale row that outlives nothing worse than the next reload.
 - What a slip could leave hard to undo — an LED, a USB-C port or the input

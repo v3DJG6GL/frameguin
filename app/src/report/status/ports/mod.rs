@@ -40,17 +40,18 @@ use gtk4::glib;
 use self::picker::Picker;
 use super::track::{TrackRow, TrackView};
 use super::{Answer, Sidebar, Target, Writes};
-use crate::dangerous::{Dangerous, LOCKED};
+use crate::dangerous::LOCKED;
 use crate::reading::{Feed, show_while_mapped};
 use crate::report::value_row;
-use crate::synced::{Guard, connect_switch};
+use crate::synced::connect_switch;
 
 const PORTS: &str = "Ports";
 
 const STAYS_OFF: &str = "Stays off across restarts until turned back on";
 
-/// The narrowest the page keeps [`STAYS_OFF`] on one line.
-pub(super) const CONTENT_WIDTH: i32 = 420;
+const TURN_OFF_WARNING: &str = "Anything plugged into it loses power and data. The port \
+                                stays off, even after a restart, until you turn it back on \
+                                here.";
 
 /// A port turned on reads nothing attached until its controller has
 /// detected the partner.
@@ -84,14 +85,107 @@ struct PortsPage {
 struct PortDetails {
     index: u8,
     placement: Placement,
-    /// Beside the first group's title, moved onto the new one on a redraw.
-    switch: Option<gtk::Switch>,
-    guard: Guard,
-    dangerous: Rc<Dangerous>,
+    switch: Option<Rc<PortSwitch>>,
+    drawn: RefCell<Option<Drawn>>,
+}
+
+/// Beside the first group's title, moved onto the new one on a redraw.
+struct PortSwitch {
+    suffix: gtk::Box,
+    switch: gtk::Switch,
+    /// A button rather than a tooltip, which touch and keyboard cannot reach.
+    info: gtk::MenuButton,
+    note: gtk::Label,
+    writes: Rc<Writes>,
     /// Whether the last reading had the port on, and why it could not be
     /// turned off; None until one arrives.
     masked: Cell<Option<(bool, Option<OffRefusal>)>>,
-    drawn: RefCell<Option<Drawn>>,
+}
+
+impl PortSwitch {
+    /// A failed write puts the switch back to the last reading: a port shown
+    /// in a state it is not in is one someone plugs into or leaves alone on
+    /// its word. Every write is followed by a reading, since the lock moves
+    /// with the port switched.
+    fn new(index: u8, control: &Rc<Ports<Bus>>, writes: &Rc<Writes>) -> Rc<Self> {
+        let switch = gtk::Switch::builder()
+            .valign(gtk::Align::Center)
+            .sensitive(false)
+            .build();
+        switch.update_property(&[gtk::accessible::Property::Label("Enabled")]);
+        let note = gtk::Label::builder().wrap(true).max_width_chars(32).build();
+        let info = gtk::MenuButton::builder()
+            .icon_name("dialog-information-symbolic")
+            .valign(gtk::Align::Center)
+            .popover(&gtk::Popover::builder().child(&note).build())
+            .visible(false)
+            .build();
+        info.add_css_class("flat");
+        info.update_property(&[gtk::accessible::Property::Label("About this switch")]);
+        let suffix = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        suffix.append(&info);
+        suffix.append(&switch);
+        let this = Rc::new(Self {
+            suffix,
+            switch,
+            info,
+            note,
+            writes: writes.clone(),
+            masked: Cell::default(),
+        });
+        let switched = Rc::downgrade(&this);
+        connect_switch(
+            &writes.guard,
+            writes,
+            control,
+            &this.switch,
+            move |writes, control, enabled| {
+                let switched = switched.clone();
+                async move {
+                    let Some(this) = switched.upgrade() else {
+                        return;
+                    };
+                    let switch = &this.switch;
+                    if !enabled
+                        && !writes
+                            .may_turn_off(switch, "Turn This Port Off?", TURN_OFF_WARNING)
+                            .await
+                    {
+                        this.show();
+                        return;
+                    }
+                    let detected = enabled.then_some(PARTNER_DETECTED);
+                    let written =
+                        writes.written(switch, detected, || control.set_enabled(index, enabled));
+                    if let Err(e) = written.await {
+                        writes.toast_error("Switching a USB-C port", e);
+                        this.show();
+                    }
+                }
+            },
+        );
+        this
+    }
+
+    fn show_mask(&self, mask: &PortMask) {
+        let on = !matches!(mask, PortMask::Off);
+        self.masked.set(Some((on, mask.refusal())));
+        self.show();
+    }
+
+    fn show(&self) {
+        let Some((on, refusal)) = self.masked.get() else {
+            return;
+        };
+        let locked = on && !self.writes.dangerous.allowed();
+        self.writes.sync(&self.switch, || {
+            let note = switch_note(on, locked, refusal);
+            self.info.set_visible(note.is_some());
+            self.note.set_label(note.unwrap_or_default());
+            self.switch.set_active(on);
+            self.switch.set_sensitive(refusal.is_none() && !locked);
+        });
+    }
 }
 
 struct Drawn {
@@ -293,10 +387,9 @@ impl Section {
             .map(|&index| PortDetails {
                 index,
                 placement,
-                switch: switchable.contains(index).then(|| self.switch(index)),
-                guard: self.writes.guard.clone(),
-                dangerous: self.writes.dangerous.clone(),
-                masked: Cell::default(),
+                switch: switchable
+                    .contains(index)
+                    .then(|| PortSwitch::new(index, &self.control, &self.writes)),
                 drawn: RefCell::default(),
             })
             .collect();
@@ -316,10 +409,8 @@ impl Section {
             });
             let locking = page.clone();
             self.writes.dangerous.follow(&widget, move |_| {
-                for details in &locking.details {
-                    if let Some(drawn) = &*details.drawn.borrow() {
-                        details.show_switch(&drawn.groups);
-                    }
+                for switch in locking.details.iter().filter_map(|it| it.switch.as_ref()) {
+                    switch.show();
                 }
             });
         }
@@ -329,46 +420,6 @@ impl Section {
             indices,
             powering: Cell::default(),
         }
-    }
-
-    /// A refused write puts the switch back: a port shown in a state it is
-    /// not in is one someone plugs into or leaves alone on its word. Every
-    /// write is followed by a reading, since the lock moves with the port
-    /// switched.
-    fn switch(&self, index: u8) -> gtk::Switch {
-        let switch = gtk::Switch::builder()
-            .valign(gtk::Align::Center)
-            .sensitive(false)
-            .build();
-        switch.update_property(&[gtk::accessible::Property::Label("Enabled")]);
-        let switched = switch.downgrade();
-        connect_switch(
-            &self.writes.guard,
-            &self.writes,
-            &self.control,
-            &switch,
-            move |writes, control, enabled| {
-                let switched = switched.clone();
-                async move {
-                    let Some(switch) = switched.upgrade() else {
-                        return;
-                    };
-                    if !enabled && !writes.dangerous.allowed() {
-                        writes.guard.sync(|| switch.set_active(true));
-                        switch.set_sensitive(false);
-                        return;
-                    }
-                    let detected = enabled.then_some(PARTNER_DETECTED);
-                    let written =
-                        writes.written(&switch, detected, || control.set_enabled(index, enabled));
-                    if let Err(e) = written.await {
-                        writes.toast_error("Switching a USB-C port", e);
-                        writes.guard.sync(|| switch.set_active(!enabled));
-                    }
-                }
-            },
-        );
-        switch
     }
 
     /// The row, with the port the machine is powered through picked on its
@@ -421,6 +472,9 @@ impl PortDetails {
         let Some(state) = ports.iter().find(|state| state.index == self.index) else {
             return;
         };
+        if let Some(switch) = &self.switch {
+            switch.show_mask(&state.mask);
+        }
         let layout = layout(self.placement, state, devices);
         if let Some(drawn) = self.drawn.borrow_mut().as_mut()
             && same_layout(&drawn.shape, &layout)
@@ -431,7 +485,6 @@ impl PortDetails {
             for (row, value) in drawn.rows.iter().zip(values) {
                 row.show(value);
             }
-            self.show_mask(state, &drawn.groups);
             return;
         }
         if let Some(drawn) = self.drawn.take() {
@@ -457,36 +510,12 @@ impl PortDetails {
             groups.push(group);
         }
         if let (Some(switch), Some(first)) = (&self.switch, groups.first()) {
-            first.set_header_suffix(Some(switch));
+            first.set_header_suffix(Some(&switch.suffix));
         }
-        self.show_mask(state, &groups);
         *self.drawn.borrow_mut() = Some(Drawn {
             groups,
             rows,
             shape,
-        });
-    }
-
-    fn show_mask(&self, state: &PortState, groups: &[adw::PreferencesGroup]) {
-        let on = !matches!(state.mask, PortMask::Off);
-        self.masked.set(Some((on, state.mask.refusal())));
-        self.show_switch(groups);
-    }
-
-    /// The first group's description is the switch's, since the switch has
-    /// no row of its own to carry one.
-    fn show_switch(&self, groups: &[adw::PreferencesGroup]) {
-        let (Some(switch), Some(first), Some((on, refusal))) =
-            (&self.switch, groups.first(), self.masked.get())
-        else {
-            return;
-        };
-        let locked = on && !self.dangerous.allowed();
-        let unrefused = if locked { LOCKED } else { STAYS_OFF };
-        first.set_description(Some(refusal.map_or(unrefused, refusal_label)));
-        self.guard.sync(|| {
-            switch.set_active(on);
-            switch.set_sensitive(refusal.is_none() && !locked);
         });
     }
 }
@@ -538,6 +567,13 @@ impl DrawnRow {
                 warning.unwrap_or_default(),
             )]);
     }
+}
+
+fn switch_note(on: bool, locked: bool, refusal: Option<OffRefusal>) -> Option<&'static str> {
+    refusal
+        .map(refusal_label)
+        .or_else(|| locked.then_some(LOCKED))
+        .or_else(|| (!on).then_some(STAYS_OFF))
 }
 
 fn layout(placement: Placement, state: &PortState, devices: &[Attached]) -> Vec<Group> {
@@ -659,14 +695,16 @@ fn device_group(heading: &str, device: &Attached) -> Group {
 #[cfg(test)]
 mod tests {
     use frameguin_contract::{
-        Attached, CableRating, DataRole, PdContract, PeakCurrent, Platform, PortReading,
-        PortRegisters, PowerRole, SupplyKind,
+        Attached, CableRating, DataRole, OffRefusal, PdContract, PeakCurrent, Platform,
+        PortReading, PortRegisters, PowerRole, SupplyKind,
     };
     use frameguin_model::fixtures::{cable, card, offer, on, passive, port, reading};
     use frameguin_model::port::Placement;
     use frameguin_modelview::track::{Mark, Track};
 
-    use super::{Beneath, Group, Value, layout, same_layout};
+    use super::{
+        Beneath, Group, LOCKED, STAYS_OFF, Value, layout, refusal_label, same_layout, switch_note,
+    };
 
     fn group(title: &str, rows: &[(&'static str, &str)]) -> Group {
         let mut group = Group::new(title);
@@ -796,6 +834,21 @@ mod tests {
         assert_eq!(titles, ["USB Devices", ""]);
         let names: Vec<_> = groups.iter().map(|group| texts(group)[0]).collect();
         assert_eq!(names, [("Name", "Hub"), ("Name", "Card Reader")]);
+    }
+
+    #[test]
+    fn a_port_free_to_turn_off_has_nothing_to_explain() {
+        assert_eq!(switch_note(true, false, None), None);
+    }
+
+    #[test]
+    fn a_switch_explains_what_holds_its_port_on_or_off() {
+        let refusal = OffRefusal::LastPort;
+        let refused = Some(refusal_label(refusal));
+        assert_eq!(switch_note(true, false, Some(refusal)), refused);
+        assert_eq!(switch_note(true, true, Some(refusal)), refused);
+        assert_eq!(switch_note(true, true, None), Some(LOCKED));
+        assert_eq!(switch_note(false, false, None), Some(STAYS_OFF));
     }
 
     fn shape(groups: &[Group]) -> Vec<super::GroupShape> {

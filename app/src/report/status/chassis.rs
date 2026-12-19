@@ -44,7 +44,7 @@ pub(super) fn add(
     let row = sidebar.add(section, "Chassis", &page);
 
     let request = Request::CHASSIS.with(Request::DECK.when(has_deck));
-    let guard = writes.guard.clone();
+    let writes = writes.clone();
     sidebar.follow(feed, request, move |reading| {
         if let Some(state) = reading.chassis {
             row.set_subtitle(&chassis_summary(state.open, reading.deck));
@@ -55,7 +55,7 @@ pub(super) fn add(
         if let (Some(state), Some(deck)) = (reading.deck, &deck) {
             deck.state.set_label(deck_label(state));
             deck.shown.set(deck_mode_row(state));
-            guard.sync(|| {
+            writes.sync(&deck.mode, || {
                 deck.mode.set_selected(combo_selection(deck.shown.get()));
                 deck.mode.set_sensitive(true);
             });
@@ -116,7 +116,13 @@ impl Deck {
                         return;
                     };
                     if wanted == DeckMode::ForceOff
-                        && !(writes.dangerous.allowed() && confirmed(&combo, load).await)
+                        && !writes
+                            .may_turn_off(
+                                &combo,
+                                "Turn the Input Deck Off?",
+                                force_off_warning(load),
+                            )
+                            .await
                     {
                         writes
                             .guard
@@ -141,18 +147,4 @@ impl Deck {
         });
         Self { state, mode, shown }
     }
-}
-
-async fn confirmed(parent: &impl IsA<gtk::Widget>, load: Option<DeckLoad>) -> bool {
-    const TURN_OFF: &str = "off";
-    const CANCEL: &str = "cancel";
-    let dialog = adw::AlertDialog::new(
-        Some("Turn the Input Deck Off?"),
-        Some(force_off_warning(load)),
-    );
-    dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, "_Turn Off")]);
-    dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some(CANCEL));
-    dialog.set_close_response(CANCEL);
-    dialog.choose_future(Some(parent)).await == TURN_OFF
 }
