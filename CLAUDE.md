@@ -165,7 +165,9 @@ it and the non-obvious constraints.
   contradiction rather than as two facts. Its groups divide by where a
   reading comes from: the port's own, headed by where the port is, holds
   what the EC and the port's controller report of the link, and each USB
-  device behind the port has one for what it announces over USB. A
+  device behind the port has one for what it announces over USB, its
+  name the first row under a heading all of them share: a heading reads as
+  a divider, and a name set as one is overlooked. A
   contract is worded with its type, because the volts and amps read alike
   whether power delivery settled them or Type-C's own resistors advertised
   them. Where a

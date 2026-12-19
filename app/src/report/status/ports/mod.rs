@@ -144,6 +144,7 @@ enum Line {
 /// A group as the page lays it out, before any widget is built: a reading
 /// that keeps every title moves only the values, which are set in place.
 struct Group {
+    /// Empty where the group continues the one above it.
     title: String,
     rows: Vec<(&'static str, Value)>,
 }
@@ -546,7 +547,7 @@ fn layout(placement: Placement, state: &PortState, devices: &[Attached]) -> Vec<
         PortMask::On(reading, _) | PortMask::Unchecked(reading, _) => {
             let devices = placement.attached(index, devices);
             let mut layout = vec![port_group(placement, index, reading)];
-            layout.extend(devices.into_iter().map(device_group));
+            layout.extend(device_groups(&devices));
             layout
         }
     }
@@ -619,8 +620,22 @@ fn port_group(placement: Placement, index: u8, reading: &PortReading) -> Group {
     group
 }
 
-fn device_group(device: &Attached) -> Group {
-    let mut group = Group::new(device_name(device));
+fn device_groups(devices: &[&Attached]) -> Vec<Group> {
+    let heading = if devices.len() > 1 {
+        "USB Devices"
+    } else {
+        "USB Device"
+    };
+    devices
+        .iter()
+        .enumerate()
+        .map(|(position, device)| device_group(if position == 0 { heading } else { "" }, device))
+        .collect()
+}
+
+fn device_group(heading: &str, device: &Attached) -> Group {
+    let mut group = Group::new(heading);
+    group.row("Name", device_name(device));
     if !device.manufacturer.is_empty() {
         group.row("Manufacturer", device.manufacturer.as_str());
     }
@@ -644,10 +659,10 @@ fn device_group(device: &Attached) -> Group {
 #[cfg(test)]
 mod tests {
     use frameguin_contract::{
-        CableRating, DataRole, PdContract, PeakCurrent, PortReading, PortRegisters, PowerRole,
-        SupplyKind,
+        Attached, CableRating, DataRole, PdContract, PeakCurrent, Platform, PortReading,
+        PortRegisters, PowerRole, SupplyKind,
     };
-    use frameguin_model::fixtures::{cable, offer, on, passive, reading};
+    use frameguin_model::fixtures::{cable, card, offer, on, passive, port, reading};
     use frameguin_model::port::Placement;
     use frameguin_modelview::track::{Mark, Track};
 
@@ -744,6 +759,43 @@ mod tests {
             let titles: Vec<_> = layout[0].rows.iter().map(|(title, _)| *title).collect();
             assert_eq!(titles, rows);
         }
+    }
+
+    fn devices_laid_out(devices: &[Attached]) -> Vec<Group> {
+        let placement = Placement::of(Platform::Laptop13ProUltra3);
+        layout(placement, &port(2), devices).split_off(1)
+    }
+
+    fn texts(group: &Group) -> Vec<(&'static str, &str)> {
+        group
+            .rows
+            .iter()
+            .map(|(title, value)| (*title, value.text.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_devices_name_is_the_first_row_under_a_fixed_heading() {
+        let groups = devices_laid_out(&[card("HDMI Expansion Card")]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].title, "USB Device");
+        assert_eq!(
+            texts(&groups[0]),
+            [
+                ("Name", "HDMI Expansion Card"),
+                ("Manufacturer", "Framework"),
+                ("Link speed", "12 Mbps"),
+            ]
+        );
+    }
+
+    #[test]
+    fn several_devices_share_one_heading() {
+        let groups = devices_laid_out(&[card("Hub"), card("Card Reader")]);
+        let titles: Vec<_> = groups.iter().map(|group| group.title.as_str()).collect();
+        assert_eq!(titles, ["USB Devices", ""]);
+        let names: Vec<_> = groups.iter().map(|group| texts(group)[0]).collect();
+        assert_eq!(names, [("Name", "Hub"), ("Name", "Card Reader")]);
     }
 
     fn shape(groups: &[Group]) -> Vec<super::GroupShape> {
