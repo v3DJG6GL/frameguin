@@ -140,10 +140,13 @@ pub fn cell_voltages(cell_millivolts: &[u32]) -> String {
     cell_volts(cell_millivolts)
 }
 
+/// The unit of [`percent_label`], for a figure that goes without it.
+pub const PERCENT_UNIT: &str = "%";
+
 /// A charge as a percentage.
 #[must_use]
 pub fn percent_label(percent: u8) -> String {
-    format!("{percent}%")
+    format!("{percent}{PERCENT_UNIT}")
 }
 
 /// How much of its rating the pack still holds, or the word for one with

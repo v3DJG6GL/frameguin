@@ -10,6 +10,7 @@ pub mod chassis;
 pub mod date;
 pub mod ec_log;
 pub mod extender;
+pub mod fan;
 pub mod part;
 pub mod port;
 pub mod port_map;
