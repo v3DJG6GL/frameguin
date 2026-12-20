@@ -6,10 +6,11 @@ Issues and pull requests are welcome at
 Frameguin is developed and tested on the Laptop 13 Pro (Intel Core Ultra
 Series 3). Other Framework boards should work, and
 [`docs/hardware/boards.md`](hardware/boards.md) lists what each is
-expected to offer and read (on the Desktop, that is no controls yet — only the
-Hardware and Readings windows). Reports from other boards are especially useful:
-include the output of `frameguin --debug-info`, which is also available behind a
-copy button in main menu → **About Frameguin** → **Troubleshooting**.
+expected to offer and read (on the Desktop, that is the Fans tab alone in the
+main window, beside the Hardware and Readings windows). Reports from other
+boards are especially useful: include the output of `frameguin --debug-info`,
+which is also available behind a copy button in main menu → **About
+Frameguin** → **Troubleshooting**.
 
 ## Build from source
 
@@ -19,9 +20,9 @@ Then install the system libraries:
 
 ```sh
 # Debian and Ubuntu
-sudo apt install libgtk-4-dev libadwaita-1-dev libudev-dev pkg-config build-essential
+sudo apt install libgtk-4-dev libadwaita-1-dev libudev-dev libglib2.0-dev-bin pkg-config build-essential
 # Fedora
-sudo dnf install gtk4-devel libadwaita-devel systemd-devel pkgconf-pkg-config gcc
+sudo dnf install gtk4-devel libadwaita-devel systemd-devel glib2-devel pkgconf-pkg-config gcc
 ```
 
 Build and install under `/usr/local`:

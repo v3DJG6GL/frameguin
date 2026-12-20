@@ -73,6 +73,12 @@ impl Group {
         }
     }
 
+    /// The restore switch, for a group whose words depend on it; insensitive
+    /// until its first read.
+    pub(super) fn restore_row(&self) -> &adw::SwitchRow {
+        &self.restore
+    }
+
     /// Where a row's failure is told: the dialog is drawn over the window's
     /// own toasts.
     fn toast_error(&self, attempt: &str, error: impl Into<DeviceError>) {

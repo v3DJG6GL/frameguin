@@ -221,6 +221,9 @@ it and the non-obvious constraints.
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
   remembers. `about.rs` is the report and the dialog that renders it,
+  `icons.rs` the icons compiled into the binary as a GResource by
+  `build.rs` and put on the display's icon theme, for what no theme is sure
+  to draw — neither Adwaita nor Breeze has a fan —
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
   tellings open with, the toast a window or dialog shows, and the notification a
@@ -374,7 +377,15 @@ it and the non-obvious constraints.
   same kind — so each re-reads after every write rather than capturing
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
-  works. Everything else here would have to capture a value before the
+  works. The fans' group re-reads too: a mode the EC never took reads as
+  fans held at a speed, or following a curve, while the EC drives them.
+  The curve editor is the exception to the widget carrying the choice: it
+  edits a draft of its own, written only on Apply and dropped only once a
+  write lands, and while a draft the fans do not follow is pending — the
+  user's, by choosing Custom or editing — it holds the combo on Custom
+  against any reading, the marker still moving, so a refused curve leaves
+  the draft, Custom and Apply rather than losing the edit to the re-read.
+  Everything else here would have to capture a value before the
   write or re-read after it, for a stale row that outlives nothing worse
   than the next reload.
 - Turning off what the user may miss — an LED, a USB-C port or the input

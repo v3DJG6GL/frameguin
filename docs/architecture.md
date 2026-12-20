@@ -120,11 +120,12 @@ Charging State group, that being the question it answers: what is coming
 in, beside what the pack is doing about it — which is why that group is
 named for the subject rather than for the battery whose control it otherwise
 holds. The chassis,
-the privacy switches, the temperature sensors and fans, and the EC's log
-put nothing in the main window at all; their columns end at the Readings
-window. The EC's log is not in the reading either: an EC restart takes the
-host down, so it is fixed for the app's run and its page reads it when
-shown. The USB
+the privacy switches and the EC's log put nothing in the main window at
+all; their columns end at the Readings window. The EC's log is not in the
+reading either: an EC restart takes the host down, so it is fixed for the
+app's run and its page reads it when shown. The temperature sensors and
+fans put one group there, on a Fans tab of its own, for the one thing
+about them that is set, and are otherwise read in Readings. The USB
 devices end at the Readings window too, and are placed under their port by
 `model::port` rather than by the daemon, which knows the board's name but
 not where its sockets are. The battery extender is a feature of the
@@ -136,7 +137,7 @@ included.
 
 | Layer | Crate | Links | Owns | Must not know | Tested against |
 |---|---|---|---|---|---|
-| Groups, tray | `app` | GTK, libadwaita, ksni, `model`, `modelview` | Widgets, toasts, the sync guard, timers, the tray thread's copy of each value | Which daemon operation a command becomes; any preset's value | Kept thin; the widgets not at all, a pure function beside them in place |
+| Groups, tray | `app` | GTK, libadwaita, pangocairo, ksni, `model`, `modelview` | Widgets, toasts, the sync guard, timers, the tray thread's copy of each value | Which daemon operation a command becomes; any preset's value | Kept thin; the widgets not at all, a pure function beside them in place |
 | Client controls | `model` | `contract` | One object per control: its read, and what a read leaves that its presets derive from; its commands | GTK, the bus, another control's trait | A stub of the control trait |
 | Words and presets | `modelview` | `model`, `contract` | Every word for a value, the preset tables with their rows, the names for `model`'s curated facts, where a reading's marks sit along its line, the catalog of what a part is sold as | GTK, the bus | Plain unit tests over fixture values |
 | Control traits | `contract` | serde, zvariant | One trait per device, one async fn per operation; the values they carry and the encoding those cross the bus in; `DeviceError` | How an operation is reached; the bus | Its own encodings, round-tripped |

@@ -8,6 +8,7 @@ mod autostart;
 mod confirm;
 mod daemon;
 mod failure;
+mod icons;
 mod layers;
 mod mapped;
 mod reading;
@@ -237,6 +238,7 @@ fn main() -> glib::ExitCode {
     // window.
     let startup_state = state.clone();
     app.connect_startup(move |app| {
+        icons::register();
         layers::style();
         setup_tray(app, startup_state.clone());
     });

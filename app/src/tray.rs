@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use frameguin_contract::{BatteryFeature, BatteryState, ChargeCurrentLimit, PortState};
+use frameguin_contract::{BatteryFeature, BatteryState, ChargeCurrentLimit, FanControl, PortState};
 use frameguin_model::control::Controls;
 use frameguin_model::control::battery::ChargeSpeeds;
 use frameguin_model::port::Placement;
@@ -344,6 +344,7 @@ pub(crate) struct TrayValues {
     /// None until the first read, which a machine with no panel to switch
     /// never makes.
     pub(crate) touchscreen: Option<bool>,
+    pub(crate) fan_control: Option<FanControl>,
 }
 
 impl TrayValues {
@@ -359,6 +360,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            fan_control,
         } = self;
         battery.is_none()
             && battery_features.is_none()
@@ -368,6 +370,7 @@ impl TrayValues {
             && charge_speeds.is_none()
             && charge_current_limit.is_none()
             && touchscreen.is_none()
+            && fan_control.is_none()
     }
 
     fn merge(&mut self, incoming: Self) {
@@ -380,6 +383,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            fan_control,
         } = incoming;
         self.battery = battery.or(self.battery);
         self.battery_features = battery_features.or(self.battery_features.take());
@@ -389,6 +393,7 @@ impl TrayValues {
         self.charge_speeds = charge_speeds.or(self.charge_speeds);
         self.charge_current_limit = charge_current_limit.or(self.charge_current_limit);
         self.touchscreen = touchscreen.or(self.touchscreen);
+        self.fan_control = fan_control.or(self.fan_control.take());
     }
 
     /// What the board offers: what each detected control has to say about
@@ -414,6 +419,13 @@ impl TrayValues {
     pub(crate) fn charge_speed(limit: ChargeCurrentLimit) -> Self {
         Self {
             charge_current_limit: Some(limit),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fan_control(setting: FanControl) -> Self {
+        Self {
+            fan_control: Some(setting),
             ..Self::default()
         }
     }

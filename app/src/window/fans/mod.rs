@@ -1,0 +1,339 @@
+//! The Fans group: a combo over who drives the fans, the slider its Fixed
+//! row reveals, and the curve editor its Custom row reveals.
+
+mod chart;
+mod editor;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use frameguin_contract::{FanControl, FanCurve, ThermalFeature, Thresholds};
+use frameguin_model::control::thermal;
+use frameguin_modelview::fan::{CUSTOM_ROW, FIXED_ROW, FanPick, FanRows, unkept_label};
+use frameguin_modelview::rows::Custom;
+use frameguin_wire::Bus;
+use gtk4 as gtk;
+use gtk4::glib;
+
+use self::editor::CurveEditor;
+use crate::synced::{combo_position, connect_button, connect_combo, string_list};
+use crate::tray::TrayValues;
+use crate::window::widgets::{
+    SliderWrites, build_scale, connect_slider_writes, reveal_under, scale_percent, select_row,
+};
+use crate::window::{Sink, Ui};
+
+pub(crate) type Thermal = thermal::Thermal<Bus>;
+
+/// Where a speed starts before any was read: one sure to turn the fans.
+const FIRST_SPEED: f64 = 50.0;
+
+/// The curve the editor starts from before any of the user's own was read or
+/// applied.
+const FIRST_CURVE_ROW: usize = 2;
+
+/// The thresholds that pick which sensor the fans are steered by; None until
+/// they are read, which leaves the temperature unshown.
+pub(super) type Listened = Rc<RefCell<Option<Vec<Thresholds>>>>;
+
+pub(crate) struct Group {
+    pub(crate) widget: adw::PreferencesGroup,
+    combo: adw::ComboRow,
+    /// Where a declined pick puts the combo back: its position after the
+    /// last successful reading.
+    shown: Cell<u32>,
+    scale: gtk::Scale,
+    editor: CurveEditor,
+    /// The user's own curve, last read or applied, which the editor starts
+    /// from when the combo comes from a row with no curve of its own.
+    custom: RefCell<Option<FanCurve>>,
+    listened: Listened,
+    /// What becomes of the setting in force after a sleep or a restart, and
+    /// whether the restore switch is known to be off, which is when the
+    /// group says so.
+    unkept: Cell<Option<&'static str>>,
+    restore_off: Cell<bool>,
+}
+
+impl Group {
+    pub(crate) fn build() -> Self {
+        let widget = adw::PreferencesGroup::builder().title("Fans").build();
+        let combo = adw::ComboRow::builder()
+            .title("Mode")
+            .model(&string_list(&FanRows::labels()))
+            .sensitive(false)
+            .build();
+        combo.connect_selected_notify(describe);
+        describe(&combo);
+        widget.add(&combo);
+
+        let speed_row = adw::ActionRow::builder().title("Speed").build();
+        let adjustment = gtk::Adjustment::new(FIRST_SPEED, 0.0, 100.0, 5.0, 5.0, 0.0);
+        let scale = build_scale(&adjustment, |value| format!("{value:.0}%"));
+        speed_row.add_suffix(&scale);
+        widget.add(&speed_row);
+        reveal_under(&combo, &speed_row, FIXED_ROW);
+
+        let seed = FanRows::preset_curve(FIRST_CURVE_ROW).unwrap_or(FanCurve { points: vec![] });
+        let listened = Listened::default();
+        let editor = CurveEditor::new(seed, listened.clone());
+        widget.add(&editor.row);
+        reveal_under(&combo, &editor.row, CUSTOM_ROW);
+
+        Self {
+            widget,
+            combo,
+            shown: Cell::new(gtk::INVALID_LIST_POSITION),
+            scale,
+            editor,
+            custom: RefCell::default(),
+            listened,
+            unkept: Cell::default(),
+            restore_off: Cell::default(),
+        }
+    }
+
+    /// Shows the group where the fans can be set, and hides it otherwise.
+    pub(crate) fn gate(&self, control: Option<&Rc<Thermal>>) {
+        let offered = control.is_some_and(|c| c.has(ThermalFeature::FanControl));
+        self.widget.set_visible(offered);
+    }
+
+    /// Fills the group from a read, and puts what the tray should be told
+    /// into `values`, for the one push the window makes at the end.
+    pub(crate) async fn load(&self, ui: &Ui, control: &Thermal, values: &mut TrayValues) {
+        if !control.has(ThermalFeature::FanControl) {
+            return;
+        }
+        match control.fan_control().await {
+            Ok(setting) => {
+                self.show(ui, &setting, Custom::Rederive);
+                values.fan_control = Some(setting);
+            }
+            Err(e) => ui.toast_error("Reading the fans", e),
+        }
+    }
+
+    /// Subscribes the curve's temperature marker to the reading.
+    pub(crate) fn watch(&self, ui: &Rc<Ui>) {
+        self.editor.watch(&ui.feed);
+    }
+
+    pub(crate) fn has_fed_rows(&self) -> bool {
+        self.widget.is_visible()
+    }
+
+    /// Moves the widgets onto the setting without their handlers writing it
+    /// back, and makes them usable — a row is only ever filled from a read
+    /// that succeeded. A draft of the user's not yet applied outlasts any
+    /// reading, so it holds the combo on the Custom row and the editor as it
+    /// is.
+    fn show(&self, ui: &Ui, setting: &FanControl, custom: Custom) {
+        self.unkept.set(unkept_label(setting));
+        self.describe_unkept();
+        ui.guard.sync_unasked(&self.combo, || {
+            if let FanControl::Fixed(percent) = setting {
+                self.scale.set_value(f64::from(*percent));
+            }
+            self.scale.set_sensitive(true);
+            self.combo.set_sensitive(true);
+            if self.editor.pending() {
+                self.combo.set_selected(custom_position());
+                return;
+            }
+            select_row(&self.combo, |selected| {
+                FanRows::row(setting, selected, custom)
+            });
+            let in_force = match setting {
+                FanControl::Curve(curve) if self.on_custom_row() => Some(curve.clone()),
+                _ => None,
+            };
+            if let Some(curve) = &in_force {
+                self.keep_custom(curve.clone());
+            }
+            self.editor.show_in_force(in_force);
+            self.shown.set(self.combo.selected());
+        });
+    }
+
+    fn describe_unkept(&self) {
+        let unkept = self.unkept.get().filter(|_| self.restore_off.get());
+        self.widget.set_description(unkept);
+    }
+
+    /// Follows the restore switch in Preferences, which is unknown until the
+    /// dialog's first read makes it sensitive.
+    fn follow_restore(ui: &Rc<Ui>) {
+        let restore = ui.preferences.restore_row();
+        let weak = Rc::downgrade(ui);
+        let followed = move |row: &adw::SwitchRow| {
+            if let Some(ui) = weak.upgrade() {
+                ui.fans
+                    .restore_off
+                    .set(row.is_sensitive() && !row.is_active());
+                ui.fans.describe_unkept();
+            }
+        };
+        followed(restore);
+        let sensitive = followed.clone();
+        restore.connect_sensitive_notify(move |row| sensitive(row));
+        restore.connect_active_notify(followed);
+    }
+
+    fn on_custom_row(&self) -> bool {
+        combo_position(self.combo.selected()) == Some(CUSTOM_ROW)
+    }
+
+    fn keep_custom(&self, curve: FanCurve) {
+        self.custom.replace(Some(curve));
+    }
+
+    pub(crate) fn connect(&self, ui: &Rc<Ui>, control: &Rc<Thermal>) {
+        Self::follow_restore(ui);
+        // Only reachable while the combo sits on Fixed.
+        connect_slider_writes(
+            ui,
+            control,
+            &self.scale,
+            scale_percent,
+            |ui, control, percent| async move {
+                let fixed = FanControl::Fixed(percent);
+                apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
+            },
+            SliderWrites::OnRelease,
+        );
+
+        connect_combo(
+            &ui.guard,
+            ui,
+            control,
+            &self.combo,
+            FanRows::at,
+            |ui, control, pick| async move {
+                let group = &ui.fans;
+                match pick {
+                    FanPick::Send(setting) => {
+                        apply_fan_control(Sink::Window(&ui), &control, setting, Custom::Keep).await;
+                    }
+                    FanPick::Fixed => {
+                        let fixed = FanControl::Fixed(scale_percent(group.scale.value()));
+                        apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
+                    }
+                    // Nothing is written until the draft is applied.
+                    FanPick::Custom => {
+                        let seed = combo_position(group.shown.get())
+                            .and_then(FanRows::preset_curve)
+                            .or_else(|| group.custom.borrow().clone())
+                            .or_else(|| FanRows::preset_curve(FIRST_CURVE_ROW));
+                        if let Some(seed) = seed {
+                            group.editor.seed(seed);
+                        }
+                    }
+                }
+            },
+        );
+
+        let (apply_ui, apply_control) = (ui.clone(), control.clone());
+        connect_button(&self.editor.apply, move |_| {
+            let (ui, control) = (apply_ui.clone(), apply_control.clone());
+            async move {
+                let setting = FanControl::Curve(ui.fans.editor.draft());
+                apply_fan_control(Sink::Window(&ui), &control, setting, Custom::Keep).await;
+            }
+        });
+
+        self.listen(control.clone());
+
+        let reset_ui = ui.clone();
+        self.editor
+            .reset
+            .connect_clicked(move |_| reset_ui.fans.editor.reset());
+    }
+
+    /// Reads the thresholds the temperature is picked by, once for the run,
+    /// so it shows from the next reading on.
+    fn listen(&self, control: Rc<Thermal>) {
+        if self.listened.borrow().is_some() {
+            return;
+        }
+        let listened = self.listened.clone();
+        glib::spawn_future_local(async move {
+            let thresholds = listened_to(&control).await;
+            listened.replace(thresholds);
+        });
+    }
+
+    /// Settles the editor on a write that landed: a curve applied from the
+    /// Custom row is the one in force, and anything else drops the draft, so
+    /// the reading after it is shown rather than held off.
+    fn written(&self, setting: &FanControl, custom: Custom) {
+        match setting {
+            FanControl::Curve(curve) if custom == Custom::Keep && self.on_custom_row() => {
+                self.editor.applied(curve.clone());
+                self.keep_custom(curve.clone());
+            }
+            _ => self.editor.discard(),
+        }
+    }
+}
+
+/// The thresholds that pick which sensor the fans are steered by, read once
+/// since they are fixed for the run: none where the device offers none, and
+/// None where it offers them and the read failed, which would name another
+/// sensor's temperature.
+async fn listened_to(control: &Thermal) -> Option<Vec<Thresholds>> {
+    if control.has(ThermalFeature::Thresholds) {
+        control.thresholds().await.ok()
+    } else {
+        Some(Vec::new())
+    }
+}
+
+fn custom_position() -> u32 {
+    u32::try_from(CUSTOM_ROW).unwrap_or(gtk::INVALID_LIST_POSITION)
+}
+
+/// The combo's subtitle for the row it sits on.
+fn describe(combo: &adw::ComboRow) {
+    let description = combo_position(combo.selected())
+        .and_then(FanRows::description)
+        .unwrap_or_default();
+    combo.set_subtitle(&description);
+}
+
+/// The one write for the fans. The window's combo, slider and Apply all come
+/// here, so none of them can drift from the others on what it reports or
+/// what it tells the tray.
+///
+/// Shown from a read after every write, taken or refused: a fixed speed reads
+/// back as the firmware's own once the host has slept, and a refused write
+/// can leave the combo on a row the fans never took. A refused write keeps
+/// the editor's draft, and the combo on Custom with Apply still offered.
+pub(crate) async fn apply_fan_control(
+    sink: Sink<'_>,
+    control: &Thermal,
+    setting: FanControl,
+    custom: Custom,
+) {
+    let (written, custom) = match control.set_fan_control(&setting).await {
+        Ok(()) => {
+            if let Sink::Window(ui) = sink {
+                ui.fans.written(&setting, custom);
+            }
+            (Some(setting), custom)
+        }
+        Err(e) => {
+            sink.toast_error("Setting the fans", e);
+            (None, Custom::Rederive)
+        }
+    };
+    // The tray is told what was written where the read after it fails.
+    let Some(read) = control.fan_control().await.ok().or(written) else {
+        return;
+    };
+    if let Sink::Window(ui) = sink {
+        ui.fans.show(ui, &read, custom);
+    }
+    sink.push_tray(TrayValues::fan_control(read));
+}
