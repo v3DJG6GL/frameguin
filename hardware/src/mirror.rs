@@ -52,7 +52,7 @@ pub(crate) struct Mirror<V> {
     _value: std::marker::PhantomData<V>,
 }
 
-impl<V: Stored> Mirror<V> {
+impl<V: Stored + Copy> Mirror<V> {
     /// Makes the write and remembers `value` once the hardware has taken it.
     /// Evidence is witnessed before the write, so a holder's life ending
     /// between the two withdraws the record rather than vouching for it.

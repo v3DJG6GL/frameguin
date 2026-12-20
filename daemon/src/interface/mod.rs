@@ -105,7 +105,8 @@ pub(crate) async fn each_restorable(server: &ObjectServer, op: Op) -> DeviceResu
     let battery = one_restorable::<Battery>(server, op).await;
     let power_led = one_restorable::<PowerLed>(server, op).await;
     let touchscreen = one_restorable::<Touchscreen>(server, op).await;
-    battery.and(power_led).and(touchscreen)
+    let thermal = one_restorable::<Thermal>(server, op).await;
+    battery.and(power_led).and(touchscreen).and(thermal)
 }
 
 /// A touchpad holding no mirror is left alone, and nothing is logged for it.

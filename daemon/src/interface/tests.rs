@@ -801,6 +801,22 @@ fn a_bad_fan_control_is_refused_once_authorized() {
 }
 
 #[test]
+fn a_fan_curve_asked_for_is_followed_again_after_a_restore() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        root(&p).await.set_restore(true).await.unwrap();
+        p.thermal.set_fan_control(curve()).await.unwrap();
+    });
+    machine.vents.fan_writes();
+    machine.serve(true).run(|p| async move {
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), FanControl::Auto);
+        root(&p).await.restore().await.unwrap();
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), curve());
+    });
+    assert_eq!(machine.vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+}
+
+#[test]
 fn a_sleep_hands_the_fans_back_and_a_restore_takes_a_curve_up_again() {
     let machine = Machine::new();
     machine.serve(true).run(|p| async move {

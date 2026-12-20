@@ -563,7 +563,7 @@ the product it was read from.
   by the next ask, a write skipped as already in place included, or by the
   restore switch going off. The writes it is
   written back through are the ordinary setters, so the mirror moves with
-  it. The one trigger is `frameguin-restore.service`, wanted by
+  it. Its one trigger is `frameguin-restore.service`, wanted by
   `multi-user.target` and the sleep targets and calling `Restore` on the
   root interface — a call rather than a restart, so a daemon still up from
   before the sleep is the one told, and one activated by the call restores
@@ -582,7 +582,10 @@ the product it was read from.
   whether or not the switch is on: Windows sends the pad its own at boot,
   and keeping a mirror true is not the switch's to decide, a mirror being
   a claim about the hardware rather than a wanted value. A pad nothing set
-  here is left as the other system left it.
+  here is left as the other system left it. The fixed fan duty's mirror is
+  not among them: its lifetime ends on the very resume the call follows,
+  so by then it claims nothing, and bringing the duty back is its wanted
+  value's.
 - The fans are the one thing handed back before a sleep:
   `frameguin-sleep.service`, wanted by and ordered before `sleep.target`
   — `suspend.target` is reached only after the resume — calls

@@ -6,18 +6,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use frameguin_contract::{
-    DeviceError, DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading,
-    ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, curve_input,
-    kelvin_to_celsius,
+    CurvePoint, DeviceError, DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor,
+    SensorReading, ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds,
+    Throttle, curve_input, kelvin_to_celsius,
 };
 
 use crate::ec::{Ec, ThermalEc};
 use crate::fan_curve::CurveStepper;
 use crate::lifetime::Lifetime;
 use crate::mirror::{Mirror, Mirrors};
+use crate::restore::{Restorable, Wanted};
+use crate::state::Stored;
 use crate::thermal;
 
 const KEY_FAN_DUTY: &str = "fan_duty";
+const KEY_FAN_CONTROL: &str = "fan_control";
 
 /// How long a curve stays paused for a sleep that has not been followed by
 /// a restore: long enough to cover the way down, short enough that a sleep
@@ -25,11 +28,54 @@ const KEY_FAN_DUTY: &str = "fan_duty";
 /// clock, so time asleep does not run it down.
 const SLEEP_PAUSE: Duration = Duration::from_secs(60);
 
+/// `auto`, `fixed:40`, or `curve:40/0,60/40`; a value that fails its check
+/// is not one the store names.
+impl Stored for FanControl {
+    fn from_stored(value: &str) -> Option<Self> {
+        let control = match value.split_once(':') {
+            None if value == "auto" => Self::Auto,
+            Some(("fixed", percent)) => Self::Fixed(percent.parse().ok()?),
+            Some(("curve", points)) => Self::Curve(FanCurve {
+                points: points
+                    .split(',')
+                    .map(|point| {
+                        let (celsius, percent) = point.split_once('/')?;
+                        Some(CurvePoint {
+                            celsius: celsius.parse().ok()?,
+                            percent: percent.parse().ok()?,
+                        })
+                    })
+                    .collect::<Option<_>>()?,
+            }),
+            _ => return None,
+        };
+        control.check().ok().map(|()| control)
+    }
+
+    fn stored(&self) -> String {
+        match self {
+            Self::Auto => "auto".to_owned(),
+            Self::Fixed(percent) => format!("fixed:{percent}"),
+            Self::Curve(curve) => {
+                let points: Vec<String> = curve
+                    .points
+                    .iter()
+                    .map(|point| format!("{}/{}", point.celsius, point.percent))
+                    .collect();
+                format!("curve:{}", points.join(","))
+            }
+        }
+    }
+}
+
 pub struct Thermal {
     ec: Arc<dyn ThermalEc>,
     layout: ThermalLayout,
     features: Vec<ThermalFeature>,
     fans: Fans,
+    /// What the fans were asked to be, and nothing for the EC's own curve,
+    /// which is what every event that moves them leaves them on.
+    wanted: Wanted<FanControl>,
 }
 
 impl Thermal {
@@ -90,12 +136,18 @@ impl Thermal {
             layout,
             features,
             fans,
+            wanted: mirrors.wanted(KEY_FAN_CONTROL),
         })
     }
 
     /// The handle a curve is followed through, for whoever ticks it.
     pub fn fans(&self) -> Fans {
         self.fans.clone()
+    }
+
+    fn want(&self, control: &FanControl) {
+        self.wanted
+            .set(Some(control).filter(|control| **control != FanControl::Auto));
     }
 }
 
@@ -338,6 +390,22 @@ impl Driver {
     }
 }
 
+impl Restorable for Thermal {
+    async fn remember(&self) -> DeviceResult<()> {
+        self.want(&self.fans.control());
+        Ok(())
+    }
+
+    /// The EC's own curve is what every event that moves the fans leaves
+    /// them on, so only a duty or a curve is ever written back.
+    async fn restore(&self) -> DeviceResult<()> {
+        match self.wanted.current() {
+            Some(control) => self.set_fan_control(control).await,
+            None => Ok(()),
+        }
+    }
+}
+
 impl ThermalControl for Thermal {
     async fn features(&self) -> DeviceResult<Vec<ThermalFeature>> {
         Ok(self.features.clone())
@@ -381,7 +449,9 @@ impl ThermalControl for Thermal {
 
     async fn set_fan_control(&self, control: FanControl) -> DeviceResult<()> {
         control.check()?;
-        self.fans.set(&control)
+        self.fans.set(&control)?;
+        self.want(&control);
+        Ok(())
     }
 }
 
@@ -396,9 +466,9 @@ mod tests {
         Temperature, ThermalControl, ThermalFeature, ThermalLayout, Throttle, ThrottleSource,
     };
 
-    use super::{KEY_FAN_DUTY, Thermal};
+    use super::{KEY_FAN_CONTROL, KEY_FAN_DUTY, Restorable, Thermal};
     use crate::mirror::Mirrors;
-    use crate::state::Store;
+    use crate::state::{Store, Stored};
     use crate::testing::{FanWrite, HOST_BOOT, HOST_EARLIER, Memory, Vents, fans, mirrors, ready};
 
     fn holding(store: &Arc<Memory>) -> Mirrors {
@@ -845,6 +915,72 @@ mod tests {
         vents.fan_writes();
         thermal.fans().resume().unwrap();
         assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 18)]);
+    }
+
+    #[test]
+    fn what_was_asked_is_written_back_on_a_restore() {
+        let store = Arc::new(Memory::default());
+        let mirrors = holding(&store);
+        mirrors.restore().set_enabled(true);
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(
+            Thermal::new(Arc::new(Vents::default()), &mirrors)
+                .unwrap()
+                .set_fan_control(control.clone()),
+        )
+        .unwrap();
+        let vents = Arc::new(Vents::default());
+        let restarted = Thermal::new(vents.clone(), &holding(&store)).unwrap();
+        assert_eq!(ready(restarted.fan_control()), Ok(FanControl::Auto));
+        ready(restarted.restore()).unwrap();
+        assert_eq!(ready(restarted.fan_control()), Ok(control));
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
+    fn auto_is_never_written_back() {
+        let store = Arc::new(Memory::default());
+        let mirrors = holding(&store);
+        mirrors.restore().set_enabled(true);
+        let (thermal, vents) = (
+            Thermal::new(Arc::new(Vents::default()), &mirrors).unwrap(),
+            Arc::new(Vents::default()),
+        );
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        ready(thermal.set_fan_control(FanControl::Auto)).unwrap();
+        assert_eq!(store.get(&format!("wanted_{KEY_FAN_CONTROL}")), None);
+        let restarted = Thermal::new(vents.clone(), &holding(&store)).unwrap();
+        ready(restarted.restore()).unwrap();
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn what_is_in_force_is_remembered_when_the_switch_goes_on() {
+        let store = Arc::new(Memory::default());
+        let mirrors = holding(&store);
+        let thermal = Thermal::new(Arc::new(Vents::default()), &mirrors).unwrap();
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        mirrors.restore().set_enabled(true);
+        ready(thermal.remember()).unwrap();
+        assert_eq!(
+            mirrors.wanted::<FanControl>(KEY_FAN_CONTROL).current(),
+            Some(FanControl::Fixed(30))
+        );
+    }
+
+    #[test]
+    fn a_fan_control_is_stored_and_read_back_and_a_bad_one_is_not() {
+        for control in [
+            FanControl::Auto,
+            FanControl::Fixed(45),
+            curve(&[(40, 0), (60, 40), (85, 100)]),
+        ] {
+            assert_eq!(FanControl::from_stored(&control.stored()), Some(control));
+        }
+        assert_eq!(FanControl::from_stored("fixed:101"), None);
+        assert_eq!(FanControl::from_stored("curve:60/0,40/100"), None);
+        assert_eq!(FanControl::from_stored("curve:40/0"), None);
+        assert_eq!(FanControl::from_stored("loud"), None);
     }
 
     #[test]

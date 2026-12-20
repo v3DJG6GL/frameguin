@@ -29,7 +29,7 @@ pub(crate) trait Store: Send + Sync {
 
 /// A value the store can keep and name again. What the store cannot name
 /// is refused here.
-pub(crate) trait Stored: Copy + Send {
+pub(crate) trait Stored: Sized + Send {
     fn from_stored(value: &str) -> Option<Self>;
     fn stored(&self) -> String;
 
