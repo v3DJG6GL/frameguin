@@ -332,14 +332,22 @@ it and the non-obvious constraints.
   carries it, which is the role traits and what `testing` spells in its
   own. `ec.rs` is every EC call, its lock discipline stated in its own
   module doc. `daemon/src/main.rs` keeps the
-  idle exit, which a followed fan curve holds off: a curve is a policy
-  only a running daemon carries out, where every other setting is a value
-  the hardware holds. `daemon/src/curve.rs` follows one on a thread of its
-  own, and `daemon/src/stop.rs` takes the stop signals, which `main`
+  idle exit, which a followed fan curve and the fingerprint blink's switch
+  hold off: each is a policy only a running daemon carries out, where every
+  other setting is a value the hardware holds. `daemon/src/curve.rs`
+  follows a curve on a thread of its own, and `daemon/src/fingerprint.rs`
+  listens to fprintd on a connection of its own and drives a blink on
+  another, each phase being a host command that would stall the bus's
+  executor. `daemon/src/stop.rs` takes the stop signals, which `main`
   blocks before any thread starts, to hand a curve's fans back to the EC
-  before exiting — a clean stop leaving the fans at a stale duty is
-  avoidable, and a crash is bounded by the next sleep or reboot and by the
-  EC's own thresholds, which act whatever drives the fans. `daemon/src/root.rs` holds the `Daemon` object
+  and a blinking LED back to its holder before exiting — a clean stop
+  leaving the fans at a stale duty or the LED held is avoidable. A crash
+  is bounded, for the fans by the next sleep or reboot and by the EC's own
+  thresholds, which act whatever drives the fans; for the LED by the
+  holder a blink records in the store before it takes the LED and removes
+  once it is handed back, which the next start hands back to where the LED
+  is still held, a reboot having re-attached the trigger otherwise — so a
+  crash cannot leave the LED dark and later read as the user's Off. `daemon/src/root.rs` holds the `Daemon` object
   with the root interface and the serving of every device `detect()` found, where the
   fake daemon can serve a machine of its own; `daemon/src/interface/`
   holds those interfaces, and every setter in them authorizes before it
@@ -613,7 +621,12 @@ the product it was read from.
   activated by any client and exits idle, so a restore on every start would
   switch the touchscreen off hours into a run because a lid opening had
   switched it on, and the unit already covers the boot — a session starts
-  after `multi-user.target`, which waits on the oneshot. Re-asserting a
+  after `multi-user.target`, which waits on the oneshot. The daemon's own
+  policies are not wanted values, and the fingerprint blink's watch is
+  taken up on every start where its switch is on: watching writes nothing
+  until a reader waits, so a start cannot move the hardware as a restore
+  would, and the unit's call at boot and resume is then what brings a
+  daemon up to watch. Re-asserting a
   value in force costs nothing, so the call needs no record of having run.
   Recording happens only while the switch is on and switching it off drops
   every wanted value, so the store holds a wanted value exactly while the

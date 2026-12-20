@@ -1,5 +1,5 @@
 //! Taking the signals that ask the daemon to stop, so what it carries out
-//! itself — a followed curve — is handed back before it exits.
+//! itself — a followed curve, a blink — is handed back before it exits.
 
 use nix::sys::signal::{SigSet, Signal};
 

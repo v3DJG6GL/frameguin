@@ -97,8 +97,9 @@ installed and upgraded together — so renaming, dropping or regrouping a
 method is a free change.
 
 What the daemon adds over the device is the idle clock and the polkit check
-every setter makes before anything else, and for the fans the thread a
-curve is followed on and the hand-back before a sleep. The argument check and the skip of
+every setter makes before anything else, for the fans the thread a curve is
+followed on and the hand-back before a sleep, and for the power LED the
+thread a blink is driven on while the fingerprint reader waits. The argument check and the skip of
 a write already in place are the device's, inside its setter, so a caller
 that came straight to it gets the same answers.
 
@@ -207,16 +208,25 @@ the daemon's next start. The rule's stronger case is kept: a *feature* — the
 power LED's custom levels, the pack's condition — is offer-only, and no
 method refuses a call on the strength of one.
 
-One column reaches further into the daemon than its interface. A fan
+Two columns reach further into the daemon than their interface. A fan
 curve is a policy rather than a value the EC holds, so it runs only while
 the daemon does: `daemon/src/curve.rs` ticks the thermal device's `Fans`
 on a thread of its own, stamping the idle clock while a curve is followed
 so the daemon does not exit from under it, and hands a curve's fans back
 to the EC when the daemon exits. What a tick writes is
 `hardware/src/fan_curve.rs`'s, the curve and the step toward it apart from
-the device so the stepping is tested without an EC or a clock. The stop
-signals are `daemon/src/stop.rs`'s, which hands the curve's fans back
-before exiting.
+the device so the stepping is tested without an EC or a clock.
+
+The power LED's column reaches as far, for the same reason. Its blink
+while the fingerprint reader waits is the daemon's own policy, switched by
+a setting in its state file: `daemon/src/fingerprint.rs` listens to fprintd
+on a connection of its own and drives the device's `Blink` on a thread,
+stamping the idle clock while the switch is on. When a run starts, lights
+and ends is `hardware/src/blink.rs`'s, apart from the device so the
+schedule is tested without an LED or a clock; who the LED is handed back
+to is the device's, under the same lock as its setters. The stop signals
+are `daemon/src/stop.rs`'s, which hands back both the curve's fans and a
+blinking LED before exiting.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,
