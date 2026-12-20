@@ -54,8 +54,8 @@ impl Group {
         custom_row.set_visible(false);
         widget.add(&custom_row);
         let blink = adw::SwitchRow::builder()
-            .title("Blink when a fingerprint is needed")
-            .subtitle("While the reader waits for a finger")
+            .title("Fingerprint indicator")
+            .subtitle("LED blinks on fingerprint requests")
             .sensitive(false)
             .visible(false)
             .build();
@@ -98,7 +98,7 @@ impl Group {
         }
         match control.fingerprint_blink().await {
             Ok(enabled) => show_switch(&ui.guard, &self.blink, enabled),
-            Err(e) => ui.toast_error("Reading the fingerprint blink", e),
+            Err(e) => ui.toast_error("Reading the fingerprint indicator", e),
         }
     }
 
@@ -142,7 +142,7 @@ impl Group {
                 let standing = match control.set_fingerprint_blink(enabled).await {
                     Ok(()) => enabled,
                     Err(e) => {
-                        ui.toast_error("Switching the fingerprint blink", e);
+                        ui.toast_error("Switching the fingerprint indicator", e);
                         !enabled
                     }
                 };

@@ -20,8 +20,9 @@ The main window adapts to your board and shows only the controls it supports:
 - **Fans** — the firmware's own fan control, Quiet, Balanced and Performance
   curves, a fixed speed, or a custom curve edited in the window.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
-- **Lights** — power button LED brightness, a blink of the power button while
-  the fingerprint reader waits for a finger, and charging LED controls.
+- **Lights** — power button LED brightness, a fingerprint indicator that blinks
+  the power button while the fingerprint reader waits for a finger, and
+  charging LED controls.
 
 Two companion windows show what your machine is doing and what is inside it:
 
