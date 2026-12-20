@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use frameguin_daemon::{curve, root};
+use frameguin_daemon::{curve, root, stop};
 use frameguin_hardware::device;
 use frameguin_hardware::device::thermal::Thermal;
 use zbus::Connection;
@@ -22,12 +22,13 @@ fn main() -> zbus::Result<()> {
     let detected = device::detect();
     // Held only once detection is done, so a start hung in it can still be
     // stopped: no thread is there to take the signals before then.
-    let stop_signals = curve::hold_stop_signals()
+    let stop_signals = stop::hold_stop_signals()
         .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
         .ok();
     let fans = detected.devices.thermal.as_ref().map(Thermal::fans);
     if let Some(signals) = stop_signals {
-        curve::release_on_stop(signals, fans.clone())?;
+        let fans = fans.clone();
+        stop::release_on_stop(signals, move || curve::release(fans.as_ref()))?;
     }
     if let Some(fans) = &fans {
         curve::follow(fans.clone(), last_used.clone())?;

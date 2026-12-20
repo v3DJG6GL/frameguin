@@ -211,10 +211,12 @@ One column reaches further into the daemon than its interface. A fan
 curve is a policy rather than a value the EC holds, so it runs only while
 the daemon does: `daemon/src/curve.rs` ticks the thermal device's `Fans`
 on a thread of its own, stamping the idle clock while a curve is followed
-so the daemon does not exit from under it, and takes the stop signals to
-hand a curve's fans back to the EC before exiting. What a tick writes is
+so the daemon does not exit from under it, and hands a curve's fans back
+to the EC when the daemon exits. What a tick writes is
 `hardware/src/fan_curve.rs`'s, the curve and the step toward it apart from
-the device so the stepping is tested without an EC or a clock.
+the device so the stepping is tested without an EC or a clock. The stop
+signals are `daemon/src/stop.rs`'s, which hands the curve's fans back
+before exiting.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,

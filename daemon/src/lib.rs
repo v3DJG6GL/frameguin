@@ -5,3 +5,4 @@ mod interface;
 pub mod root;
 mod served;
 mod service;
+pub mod stop;
