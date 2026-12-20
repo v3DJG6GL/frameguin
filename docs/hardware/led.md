@@ -20,6 +20,7 @@ Every heading in the file appears here.
 - [The kernel's class](#the-kernels-class)
 - [Power LED levels](#power-led-levels)
 - [Power LED off](#power-led-off)
+- [Power LED blink](#power-led-blink)
 - [Charging LED colors](#charging-led-colors)
 - [Charging LED sides](#charging-led-sides)
 - [Charging LED faults](#charging-led-faults)
@@ -181,6 +182,90 @@ Every heading in the file appears here.
   host does not exist: an EC restart takes the host down and the reboot
   re-probes the driver.
 
+## Power LED blink
+
+The EC has no blink pattern for the power LED, so a blink is the host
+taking the LED through the kernel's class and writing its brightness in
+turn, as Off does: `LedClass::flash` in `led.rs`, scheduled by
+`hardware/src/blink.rs` and driven by `daemon/src/fingerprint.rs`.
+
+- What it follows is fprintd, version 1.92 or later: each reader is an
+  object under `/net/reactivated/Fprint/Device/` on the interface
+  `net.reactivated.Fprint.Device`, whose `finger-needed` and
+  `finger-present` properties are announced in `PropertiesChanged`. A
+  reader waits for a finger while the first holds and the second does not.
+  The name `net.reactivated.Fprint` is ownable by root alone under
+  fprintd's bus policy, and the service is activated on demand and exits
+  idle, so a change of its owner means nothing is waiting.
+- The signals are broadcast, so watching them needs a match rule and no
+  eavesdropping; `VerifyStatus` and the rest are sent to the caller alone
+  and are not used.
+- A signal says only what changed, so a wait begun before the daemon
+  listened, or before it listened again, would announce nothing more until
+  its end. Each owner the daemon learns of is asked once for its readers,
+  the manager's `GetDevices`, and for their properties with `GetAll`, after
+  the match rules are added so a change in between arrives as a signal.
+  The calls go to the owner's unique name, which the bus never activates a
+  service for, so a fprintd that exited idle stays stopped; fprintd
+  authorizes neither call, its own tests reading the properties before
+  any `Claim`.
+- `finger-needed` falls only when the verify ends: on a match, on
+  `VerifyStop` or `Release`, or on the claiming client leaving the bus,
+  which fprintd's `_fprint_device_client_vanished` turns into a cancel,
+  and libfprint reports no finger on every cancel and every completion.
+  So a reader waits as long as its asker's process lives, whether or not
+  anyone can still answer it.
+- A terminal closed under a `sudo` prompt is that case. sudo traps SIGHUP
+  from its start and only declines to run the command for it, and
+  pam_fprintd stops a verify early for SIGINT alone, so the verify runs on
+  until pam_fprintd's `timeout` (30 s by default) sends `VerifyStop`. A PAM
+  stack listing the module twice, a service's own file over an included
+  `system-auth`, starts a second wait straight after the first, and a
+  touch during either authenticates a `sudo` that will run nothing.
+  fprintd names no claimer on the bus, and nothing of the asker's terminal
+  reaches it, so a blink follows such a wait to its end; only eavesdropping
+  on the claim could tell it apart.
+- A phase lasts 250 ms and a run at most 60 s, after which the LED is
+  handed back until the reader stops waiting and starts again.
+- Each phase is one brightness write, which the driver turns into one
+  `EC_CMD_LED_CONTROL`. A nonzero slot lights the color at the duty the
+  level command set, so the lit phase shows the user's level rather than
+  `max_brightness`, by the reading of `led_set_brightness` above.
+- On a multicolor power LED the driver's defaults light red; the lit phase
+  sets `multi_intensity` to white alone first, and `darken` puts the found
+  intensities back.
+- The run ends with the LED where it was found: dark where the user's Off
+  held it, handed to `chromeos-auto` otherwise. The holder is written to
+  the daemon's state file before the first phase and removed after the
+  hand-back, so a daemon that died mid-blink hands the LED back on its next
+  start. A reboot re-attaches the trigger itself, so a record found with the
+  LED on any trigger but `none` is dropped untouched.
+- A level written during a run ends it first, and the run is not taken up
+  again for that wait.
+- The readers are followed whether the switch is on or off, and setting
+  it wakes the blink at once, so a wait already open when it goes on
+  blinks, the same wait too where the switch went off during its run. A
+  wait whose run the cap ended stays dark through the switch, until the
+  reader stops waiting and starts again.
+- [framework-fingerprint-led-blink](https://github.com/alejandroqh/framework-fingerprint-led-blink)
+  blinks the same LED from the same properties and restores `chromeos-auto`
+  after every run. Run beside this daemon, it undoes Frameguin's Off at
+  every prompt, and the two write the LED's brightness over each other.
+
+### Observed
+
+| Setup | Reading |
+|---|---|
+| `chromeos:white:power`, at rest | trigger `chromeos-auto`, `max_brightness` 100, `multi_index` `white` alone at intensity 100, `brightness` answering `ENODATA` |
+| fprintd 1.94.5's manager | `net.reactivated.Fprint` owned by a root process activated by `fprintd.service` |
+| fprintd 1.94.5, Goodix `27c6:609c`, a `sudo` prompt in a terminal and the Plasma lock screen | the LED blinks while the reader waits, the lit phase at the user's level rather than full |
+| the same `sudo` prompt, its terminal closed | the LED blinks on and stops by itself within about a minute, under a `sudo` PAM stack listing `pam_fprintd` twice at its default timeout |
+
+That each phase lands within its 250 ms, and that the display manager's
+greeter announces the properties as the lock screen does, are inferred
+from the sources. So is what ends the blink after a terminal closes: no
+bus traffic was recorded for it.
+
 ## Charging LED colors
 
 - Six colors, from the devicetree, and not a mixer: the pins beneath them
@@ -258,6 +343,8 @@ blink pattern with no other channel to reach anyone by, in `laptop_led.c`:
 
 ## Open
 
+- Whether every board's reader announces `finger-needed` through fprintd
+  in time for the greeter's prompt, before a session exists.
 - The EC's shutdown write of 55 was inferred from `led.c`; the reboot
   observation cannot separate it from setup's re-send, both landing before
   the OS can read.
@@ -280,6 +367,18 @@ blink pattern with no other channel to reach anyone by, in `laptop_led.c`:
   registers the `chromeos-auto` trigger and sets the default intensities,
   `drivers/leds/led-class.c` for the `ENODATA` read under a hardware-controlled trigger,
   and `drivers/leds/led-triggers.c` for `led_trigger_set`.
+- fprintd's `src/device.c` and `data/net.reactivated.Fprint.Device.xml`
+  for the two properties and when they move, `_fprint_device_client_vanished`
+  for a claimer leaving, `src/manager.c` for `GetDevices`,
+  `tests/fprintd.py` for the properties read unclaimed,
+  `pam/pam_fprintd.c` for the verify's timeout and
+  the one signal it heeds, and its `net.reactivated.Fprint.conf` for who
+  may own the name.
+- libfprint's `libfprint/fp-device.c` and `libfprint/fpi-device.c`,
+  `fp_device_cancel_in_idle_cb` and the `fpi_device_*_complete` functions,
+  for the finger status dropping to none when an action ends.
+- sudo's `src/signal.c`, `init_signals`, and `src/exec.c`,
+  `sudo_terminated`, for SIGHUP trapped during authentication.
 - [FrameworkComputer/framework-system](https://github.com/FrameworkComputer/framework-system)
   — `framework_lib/src/chromium_ec/commands.rs` for `FpLedBrightnessLevel`,
   and issue #211.

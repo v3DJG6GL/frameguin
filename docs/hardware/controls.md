@@ -23,6 +23,7 @@ section marks its finding untested, means exactly that.
 | [Charge current limit](battery.md#persistence) | Kept | Kept | **Lost** |
 | [Power button LED level](led.md#persistence) | Kept | **Lost** | Kept |
 | [Power button LED darkness](led.md#persistence) | Kept | **Lost** | **Lost** |
+| [Power button fingerprint blink](led.md#power-led-blink) | Kept | Kept | Kept |
 | [Charging LED color](led.md#persistence) | Kept | **Lost** | **Lost** |
 | [Keyboard backlight](keyboard-backlight.md#persistence) | Kept | Kept | Kept |
 | [Haptic touchpad](touchpad.md#persistence) | Kept | Kept | Kept |
@@ -45,6 +46,11 @@ the mode to flash. Every cell of that row is from the source, untested.
 The pad route loses its setting to a fourth event the columns cannot carry —
 the lid opening — and the panel route is the Laptop 12's, where none of the
 pad's findings apply.
+
+The fingerprint blink is the daemon's rather than the EC's: its switch is in
+the daemon's state file, and the daemon carries it out while it runs, ending
+a blink before a sleep and handing the LED back as it found it. Every cell of
+that row is from the source, untested.
 
 The fan curve is the daemon's rather than the EC's: the daemon hands the
 fans back before a sleep, as it does a fixed duty, and takes them again on
