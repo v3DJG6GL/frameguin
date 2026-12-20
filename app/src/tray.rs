@@ -16,18 +16,19 @@ use frameguin_modelview::battery::{
     ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
     reading::{battery_summary, percent_label},
 };
-use frameguin_modelview::fan::{FanPick, FanRows, setting_label};
+use frameguin_modelview::fan::{FanMenu, Recent, setting_label};
 use frameguin_modelview::ports::supply_summary;
 use frameguin_modelview::touchscreen::{state_at, state_labels, state_row};
 use frameguin_wire::Bus;
 
 use crate::daemon::Daemon;
+use crate::recent;
 use crate::{APP_ID, APP_NAME};
 
-/// `Copy` so a menu item can be built from the event it sends: the boxed
+/// `Clone` so a menu item can be built from the event it sends: the boxed
 /// handler runs more than once, and every variant here is a value rather
-/// than something owned.
-#[derive(Clone, Copy)]
+/// than a reference to state the app may have moved on from.
+#[derive(Clone)]
 pub(crate) enum TrayEvent {
     Show,
     /// The Readings window's battery page, which the menu's own reading heads.
@@ -48,9 +49,9 @@ pub(crate) enum TrayEvent {
     /// and a suspend moves it — so "off" has to still mean off when it
     /// arrives, rather than inverting whatever the app believes by then.
     SetTouchscreen(bool),
-    /// A row of [`FanRows::preset_labels`], each of which names one setting —
-    /// the state to move to, carried as its row so the event stays a value.
-    SetFans(usize),
+    /// The setting a row of [`FanMenu`] names, carried whole rather than as
+    /// its row, which the app would resolve against a menu since redrawn.
+    SetFans(FanControl),
     Quit,
 }
 
@@ -159,7 +160,7 @@ impl ksni::Tray for TrayIcon {
 fn report_item(label: String, open: TrayEvent) -> ksni::MenuItem<TrayIcon> {
     ksni::menu::StandardItem {
         label,
-        activate: Box::new(move |tray: &mut TrayIcon| tray.send(open)),
+        activate: Box::new(move |tray: &mut TrayIcon| tray.send(open.clone())),
         ..Default::default()
     }
     .into()
@@ -326,23 +327,25 @@ impl TrayIcon {
 }
 
 impl TrayIcon {
-    /// Automatic and the preset curves; a fixed speed or a curve of the
-    /// user's marks no row and is named in the title instead. Gated on the
-    /// board offering it and on a reading.
+    /// Automatic, the preset curves, and the last fixed speed and curve of
+    /// the user's; a setting on none of them, a fixed stop among them, marks
+    /// no row and is named in the title instead. Gated on the board offering
+    /// it and on a reading.
     fn fans_item(&self) -> Option<ksni::MenuItem<Self>> {
         if self.values.fans_offered != Some(true) {
             return None;
         }
         let setting = self.values.fan_control.as_ref()?;
+        let menu = FanMenu::new(&self.values.fans_recent.clone().unwrap_or_default());
         let unlisted = setting_label(setting);
         Some(radio_submenu(
             "Fans",
-            FanRows::preset_row(setting),
+            menu.row(setting),
             unlisted.as_deref(),
-            FanRows::preset_labels(),
-            |tray, row| {
-                if let Some(FanPick::Send(_)) = FanRows::at(row) {
-                    tray.send(TrayEvent::SetFans(row));
+            menu.labels(),
+            move |tray, row| {
+                if let Some(setting) = menu.at(row) {
+                    tray.send(TrayEvent::SetFans(setting));
                 }
             },
         ))
@@ -379,6 +382,8 @@ pub(crate) struct TrayValues {
     /// controls.
     pub(crate) fans_offered: Option<bool>,
     pub(crate) fan_control: Option<FanControl>,
+    /// Filled by [`tray_push`] alone, from whatever setting a caller pushes.
+    fans_recent: Option<Recent>,
 }
 
 impl TrayValues {
@@ -396,6 +401,7 @@ impl TrayValues {
             touchscreen,
             fans_offered,
             fan_control,
+            fans_recent,
         } = self;
         battery.is_none()
             && battery_features.is_none()
@@ -407,6 +413,7 @@ impl TrayValues {
             && touchscreen.is_none()
             && fans_offered.is_none()
             && fan_control.is_none()
+            && fans_recent.is_none()
     }
 
     fn merge(&mut self, incoming: Self) {
@@ -421,6 +428,7 @@ impl TrayValues {
             touchscreen,
             fans_offered,
             fan_control,
+            fans_recent,
         } = incoming;
         self.battery = battery.or(self.battery);
         self.battery_features = battery_features.or(self.battery_features.take());
@@ -432,6 +440,7 @@ impl TrayValues {
         self.touchscreen = touchscreen.or(self.touchscreen);
         self.fans_offered = fans_offered.or(self.fans_offered);
         self.fan_control = fan_control.or(self.fan_control.take());
+        self.fans_recent = fans_recent.or(self.fans_recent.take());
     }
 
     /// What the board offers: what each detected control has to say about
@@ -485,8 +494,13 @@ impl TrayValues {
 /// The tray-push protocol, owned in one place: the window's `Ui`, the write
 /// sinks and the tray-only startup path all come through here. Everything a
 /// caller knows travels in one `update`, because each one blocks on the tray's
-/// thread and makes it rebuild and re-signal the whole menu.
-pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, values: TrayValues) {
+/// thread and makes it rebuild and re-signal the whole menu. A fan setting
+/// pushed is what the menu offers again, so it is remembered here, where no
+/// caller can skip it.
+pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, mut values: TrayValues) {
+    if let Some(setting) = &values.fan_control {
+        values.fans_recent = Some(recent::remember(setting));
+    }
     if values.is_empty() {
         return;
     }

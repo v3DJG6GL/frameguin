@@ -38,7 +38,8 @@ Two companion windows show what your machine is doing and what is inside it:
 ### Tray menu
 
 Everyday controls — charger and battery status, charge limit, charge speed, the
-touchscreen, and the fan presets — live in the tray menu. Closing the window hides it to the
+touchscreen, and the fan presets with the last fixed speed and custom curve
+you set — live in the tray menu. Closing the window hides it to the
 tray; **Quit** exits. Enable **Start at login** in Preferences to start directly
 in the tray.
 

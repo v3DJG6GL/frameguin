@@ -421,7 +421,14 @@ it and the non-obvious constraints.
   it offers, named after the one in force. A value dialled in from the window
   is not among them, so no row is marked, and the title spells the raw value
   instead — a menu that said nothing about a limit set from the window would
-  be worse than one naming a row it cannot mark. Two-state controls go through
+  be worse than one naming a row it cannot mark. The fans are the exception:
+  a fan setting is switched between a few the user made rather than dialled
+  afresh, so the last fixed speed and the last curve no preset draws are
+  offered again after the presets. `tray_push` remembers each as it is
+  pushed, whichever end read or wrote it, and `recent.rs` keeps them in the
+  user's config directory beside the questions' record; a fixed stop is
+  never kept, a row that stopped the fans unasked being what the window's
+  question is there to prevent. Two-state controls go through
   the same shape rather than drawing a checkmark; `touchscreen_item` carries
   why. What a row sends is a *state*, never a gesture: a click saying only
   "toggle" would invert whatever

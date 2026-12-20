@@ -1,6 +1,7 @@
 //! Who drives the fans: the rows a front end offers, the curves behind the
-//! preset ones, the words for a curve and its points, and where the labels
-//! along a curve's axes sit.
+//! preset ones, the settings of the user's a menu offers again, the words
+//! for a curve and its points, and where the labels along a curve's axes
+//! sit.
 //!
 //! The presets are curves on the temperature the daemon follows a curve by:
 //! the hottest of the sensors the EC's own fan logic weighs, which on most
@@ -70,17 +71,8 @@ impl FanRows {
             .collect()
     }
 
-    /// The rows a menu with no slider and no editor offers: Automatic and
-    /// the preset curves, each sending a setting of its own.
-    #[must_use]
-    pub fn preset_labels() -> Vec<String> {
-        let mut labels = Self::labels();
-        labels.truncate(FIXED_ROW);
-        labels
-    }
-
-    /// Which of [`Self::preset_labels`] a setting sits on; None for a fixed
-    /// speed or a curve no preset draws, which [`setting_label`] names
+    /// Which preset row, Automatic included, a setting sits on; None for a
+    /// fixed speed or a curve no preset draws, which [`setting_label`] names
     /// instead.
     #[must_use]
     pub fn preset_row(control: &FanControl) -> Option<usize> {
@@ -156,6 +148,82 @@ pub fn setting_label(control: &FanControl) -> Option<String> {
         FanControl::Fixed(percent) => Some(format!("Fixed {}", percent_label(*percent))),
         FanControl::Curve(_) => Some(CUSTOM.to_owned()),
         FanControl::Auto => None,
+    }
+}
+
+/// The settings of the user's a menu with no slider and no editor offers
+/// again: the last fixed speed and the last curve no preset draws, each
+/// found in force.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recent {
+    pub fixed: Option<u8>,
+    pub curve: Option<FanCurve>,
+}
+
+impl Recent {
+    /// Keeps `control` where a menu would offer it again, and answers
+    /// whether that changed anything. A fixed stop is never kept: a menu
+    /// asks nothing before a write, and the stop is the one setting the
+    /// window asks about.
+    pub fn remember(&mut self, control: &FanControl) -> bool {
+        match control {
+            FanControl::Fixed(percent) if *percent > 0 && self.fixed != Some(*percent) => {
+                self.fixed = Some(*percent);
+                true
+            }
+            FanControl::Curve(curve)
+                if FanRows::preset_row(control).is_none() && self.curve.as_ref() != Some(curve) =>
+            {
+                self.curve = Some(curve.clone());
+                true
+            }
+            FanControl::Auto | FanControl::Fixed(_) | FanControl::Curve(_) => false,
+        }
+    }
+}
+
+/// A menu's rows, each sending the setting it names: Automatic, the preset
+/// curves, then whatever [`Recent`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FanMenu(Vec<(String, FanControl)>);
+
+impl FanMenu {
+    #[must_use]
+    pub fn new(recent: &Recent) -> Self {
+        let presets = FanRows::labels()
+            .into_iter()
+            .take(FIXED_ROW)
+            .enumerate()
+            .filter_map(|(row, label)| match FanRows::at(row) {
+                Some(FanPick::Send(control)) => Some((label, control)),
+                _ => None,
+            });
+        let own = [
+            recent.fixed.map(FanControl::Fixed),
+            recent.curve.clone().map(FanControl::Curve),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|control| Some((setting_label(&control)?, control)));
+        Self(presets.chain(own).collect())
+    }
+
+    #[must_use]
+    pub fn labels(&self) -> Vec<String> {
+        self.0.iter().map(|(label, _)| label.clone()).collect()
+    }
+
+    /// Which row `control` sits on; None for a setting no row sends, which
+    /// [`setting_label`] names instead.
+    #[must_use]
+    pub fn row(&self, control: &FanControl) -> Option<usize> {
+        self.0.iter().position(|(_, sent)| sent == control)
+    }
+
+    /// The setting a row sends; None for a row nothing is listed at.
+    #[must_use]
+    pub fn at(&self, row: usize) -> Option<FanControl> {
+        self.0.get(row).map(|(_, control)| control.clone())
     }
 }
 
@@ -316,9 +384,9 @@ mod tests {
     use frameguin_contract::{CurvePoint, FanControl, FanCurve};
 
     use super::{
-        CELSIUS_STRIDES, CUSTOM_ROW, FIXED_ROW, FanPick, FanRows, PERCENT_STRIDES, PRESETS,
-        curve_description, curve_landmarks, curve_summary, now_readout, point_readout,
-        setting_label, stride, ticks, unkept_label,
+        CELSIUS_STRIDES, CUSTOM_ROW, FIXED_ROW, FanMenu, FanPick, FanRows, PERCENT_STRIDES,
+        PRESETS, Recent, curve_description, curve_landmarks, curve_summary, now_readout,
+        point_readout, setting_label, stride, ticks, unkept_label,
     };
     use crate::rows::Custom;
 
@@ -465,19 +533,83 @@ mod tests {
 
     #[test]
     fn a_menu_offers_automatic_and_the_presets_and_names_anything_else() {
+        let menu = FanMenu::new(&Recent::default());
         assert_eq!(
-            FanRows::preset_labels(),
+            menu.labels(),
             ["Automatic", "Quiet", "Balanced", "Performance"]
         );
         let balanced = FanControl::Curve(FanRows::preset_curve(2).unwrap());
-        assert_eq!(FanRows::preset_row(&balanced), Some(2));
+        assert_eq!(menu.row(&balanced), Some(2));
+        assert_eq!(menu.at(2), Some(balanced.clone()));
         assert_eq!(setting_label(&balanced), None);
-        assert_eq!(FanRows::preset_row(&FanControl::Auto), Some(0));
-        assert_eq!(FanRows::preset_row(&FanControl::Fixed(50)), None);
+        assert_eq!(menu.row(&FanControl::Auto), Some(0));
+        assert_eq!(menu.row(&FanControl::Fixed(50)), None);
         assert_eq!(setting_label(&FanControl::Fixed(50)).unwrap(), "Fixed 50%");
         let own = FanControl::Curve(points(&[(40, 0), (41, 30), (80, 100)]));
-        assert_eq!(FanRows::preset_row(&own), None);
+        assert_eq!(menu.row(&own), None);
         assert_eq!(setting_label(&own).unwrap(), "Custom curve");
+    }
+
+    #[test]
+    fn a_menu_offers_the_last_fixed_speed_and_curve_again_after_the_presets() {
+        let own = points(&[(40, 0), (41, 30), (80, 100)]);
+        let mut recent = Recent::default();
+        assert!(recent.remember(&FanControl::Fixed(40)));
+        assert!(recent.remember(&FanControl::Curve(own.clone())));
+        let menu = FanMenu::new(&recent);
+        assert_eq!(
+            menu.labels(),
+            [
+                "Automatic",
+                "Quiet",
+                "Balanced",
+                "Performance",
+                "Fixed 40%",
+                "Custom curve"
+            ]
+        );
+        assert_eq!(menu.row(&FanControl::Fixed(40)), Some(4));
+        assert_eq!(menu.at(4), Some(FanControl::Fixed(40)));
+        assert_eq!(menu.row(&FanControl::Curve(own.clone())), Some(5));
+        assert_eq!(menu.at(5), Some(FanControl::Curve(own)));
+        assert_eq!(menu.row(&FanControl::Fixed(60)), None);
+        assert_eq!(menu.at(6), None);
+    }
+
+    #[test]
+    fn only_the_last_of_each_is_kept() {
+        let mut recent = Recent::default();
+        recent.remember(&FanControl::Fixed(40));
+        recent.remember(&FanControl::Curve(points(&[(40, 0), (80, 100)])));
+        assert!(recent.remember(&FanControl::Fixed(70)));
+        assert!(!recent.remember(&FanControl::Fixed(70)));
+        let later = points(&[(30, 20), (90, 100)]);
+        assert!(recent.remember(&FanControl::Curve(later.clone())));
+        assert_eq!(
+            recent,
+            Recent {
+                fixed: Some(70),
+                curve: Some(later),
+            }
+        );
+    }
+
+    #[test]
+    fn a_stop_the_firmware_and_a_preset_are_never_kept() {
+        let mut recent = Recent::default();
+        assert!(recent.remember(&FanControl::Fixed(40)));
+        assert!(!recent.remember(&FanControl::Fixed(0)));
+        assert!(!recent.remember(&FanControl::Auto));
+        let balanced = FanRows::preset_curve(2).unwrap();
+        assert!(!recent.remember(&FanControl::Curve(balanced)));
+        assert_eq!(
+            recent,
+            Recent {
+                fixed: Some(40),
+                curve: None,
+            }
+        );
+        assert_eq!(FanMenu::new(&recent).row(&FanControl::Fixed(0)), None);
     }
 
     #[test]

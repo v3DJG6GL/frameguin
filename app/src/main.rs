@@ -12,6 +12,7 @@ mod icons;
 mod layers;
 mod mapped;
 mod reading;
+mod recent;
 mod report;
 mod synced;
 mod tray;
@@ -22,7 +23,6 @@ use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use frameguin_modelview::fan::{FanPick, FanRows};
 use frameguin_modelview::rows::Custom;
 use gtk4::gio;
 use gtk4::glib;
@@ -175,9 +175,8 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                         window::touchscreen::apply(sink, control, enabled).await;
                     }
                 }
-                TrayEvent::SetFans(row) => {
-                    if let Some(FanPick::Send(setting)) = FanRows::at(row)
-                        && let Ok(controls) = state.daemon.controls().await
+                TrayEvent::SetFans(setting) => {
+                    if let Ok(controls) = state.daemon.controls().await
                         && let Some(control) = &controls.thermal
                     {
                         // No question: only a fixed stop asks, and the tray offers none.
