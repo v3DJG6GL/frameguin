@@ -1,4 +1,6 @@
-//! A drawing in layers, one drawing area per color, stacked in an overlay.
+//! A drawing in layers, one drawing area per color, stacked in an overlay:
+//! how the main window and the Readings window both draw in more than one
+//! color.
 
 use std::rc::Rc;
 
@@ -10,7 +12,7 @@ use crate::window::add_css;
 
 /// libadwaita's blue, for one of several colors drawn together: the user may
 /// set the accent to any of the others.
-pub(super) const BLUE_CLASS: &str = "frameguin-blue";
+pub(crate) const BLUE_CLASS: &str = "frameguin-blue";
 
 /// libadwaita 1.5's default accent as a foreground, on a light and on a dark
 /// background.
@@ -31,10 +33,23 @@ fn blue_rule(dark: bool) -> String {
     format!(".{BLUE_CLASS} {{ color: {blue}; }}")
 }
 
+/// Sets `cr` to write in `area`'s own font family at `size`, for the labels a
+/// drawing carries.
+pub(crate) fn select_font(area: &gtk::DrawingArea, cr: &cairo::Context, size: f64) {
+    let font = area.pango_context().font_description();
+    let family = font.as_ref().and_then(gtk::pango::FontDescription::family);
+    cr.select_font_face(
+        family.as_deref().unwrap_or("sans-serif"),
+        cairo::FontSlant::Normal,
+        cairo::FontWeight::Normal,
+    );
+    cr.set_font_size(size);
+}
+
 /// Draws `area` with its own color as the source. A drawing area's only
 /// themed color is its own CSS `color`, which a libadwaita style class on it
 /// sets.
-pub(super) fn draw_in_own_color(
+pub(crate) fn draw_in_own_color(
     area: &gtk::DrawingArea,
     draw: impl Fn(&gtk::DrawingArea, &cairo::Context, i32, i32) -> Result<(), cairo::Error> + 'static,
 ) {
@@ -50,7 +65,7 @@ pub(super) fn draw_in_own_color(
 /// its child, each drawn by `draw` with that entry's painter through
 /// [`draw_in_own_color`]. An entry's class of None leaves the foreground's
 /// color.
-pub(super) fn stack<P: Copy + 'static>(
+pub(crate) fn stack<P: Copy + 'static>(
     overlay: &gtk::Overlay,
     layers: &[(Option<&str>, P)],
     draw: impl Fn(&gtk::DrawingArea, &cairo::Context, i32, i32, P) -> Result<(), cairo::Error> + 'static,

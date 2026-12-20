@@ -9,6 +9,7 @@ mod confirm;
 mod daemon;
 mod failure;
 mod kwin;
+mod layers;
 mod mapped;
 mod raise;
 mod reading;
@@ -266,7 +267,7 @@ fn main() -> glib::ExitCode {
     // window.
     let startup_state = state.clone();
     app.connect_startup(move |app| {
-        report::status::style();
+        layers::style();
         startup_state.keeper.replace(Keeper::new(app).map(Rc::new));
         setup_tray(app, startup_state.clone());
     });
