@@ -1,8 +1,8 @@
 # Frameguin
 
 Control your Framework laptop's hardware from a desktop app or tray icon —
-charge limits, haptic touchpad, LEDs, live readings, and part details, without
-running terminal commands as root.
+charge limits, fans, haptic touchpad, LEDs, live readings, and part details,
+without running terminal commands as root.
 
 [**Install**](#install) · [**Latest release**](https://github.com/valeronm/frameguin/releases/latest) · [**Report a bug**](https://github.com/valeronm/frameguin/issues)
 
@@ -17,6 +17,8 @@ running terminal commands as root.
 The main window adapts to your board and shows only the controls it supports:
 
 - **Power** — charger and battery status, charge limit, and charge speed.
+- **Fans** — the firmware's own fan control, Quiet, Balanced and Performance
+  curves, a fixed speed, or a custom curve edited in the window.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
 - **Lights** — power button LED brightness and charging LED controls.
 
@@ -35,8 +37,8 @@ Two companion windows show what your machine is doing and what is inside it:
 
 ### Tray menu
 
-Everyday controls — charger and battery status, charge limit, charge speed, and
-the touchscreen — live in the tray menu. Closing the window hides it to the
+Everyday controls — charger and battery status, charge limit, charge speed, the
+touchscreen, and the fan presets — live in the tray menu. Closing the window hides it to the
 tray; **Quit** exits. Enable **Start at login** in Preferences to start directly
 in the tray.
 
@@ -46,10 +48,12 @@ in the tray.
 
 > **After a restart or sleep:** Firmware resets the charge limit and power
 > button LED to BIOS defaults at boot, and turns the touchscreen back on after a
-> lid open, suspend, or restart. Enable **Restore settings** in Preferences to
-> reapply the charge limit, charge speed, power button LED level, and
-> touchscreen state automatically after boot or resume. (Switched-off LEDs still
-> re-enable at restart.)
+> lid open, suspend, or restart. Frameguin hands the fans back to their
+> automatic control before a suspend, and a fan curve resumes on wake. Enable
+> **Restore settings** in Preferences to reapply the charge limit, charge speed,
+> power button LED level, touchscreen state, and fan speed or curve
+> automatically after boot or resume.
+> (Switched-off LEDs still re-enable at restart.)
 
 ## Install
 
@@ -108,7 +112,8 @@ Once installed, launch Frameguin from your app grid or by running `frameguin`.
 ## How it works
 
 The GUI runs unprivileged and talks over D-Bus to a small system service
-(`frameguin-daemon`) that starts on demand and exits when idle.
+(`frameguin-daemon`) that starts on demand and exits when idle — unless it is
+following a fan curve, which only a running daemon can do.
 
 - **Root isolation:** Only the daemon touches the hardware, accepting a fixed,
   validated set of operations.
