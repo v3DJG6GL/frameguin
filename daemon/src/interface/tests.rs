@@ -799,3 +799,63 @@ fn a_bad_fan_control_is_refused_once_authorized() {
     });
     assert_eq!(machine.vents.fan_writes(), []);
 }
+
+#[test]
+fn a_sleep_hands_the_fans_back_and_a_restore_takes_a_curve_up_again() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        p.thermal
+            .set_fan_control(FanControl::Fixed(60))
+            .await
+            .unwrap();
+        root(&p).await.prepare_sleep().await.unwrap();
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), FanControl::Auto);
+        p.thermal.set_fan_control(curve()).await.unwrap();
+        root(&p).await.prepare_sleep().await.unwrap();
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), curve());
+    });
+    assert_eq!(
+        machine.vents.fan_writes(),
+        [
+            FanWrite::Duty(0, 60),
+            FanWrite::Auto(0),
+            FanWrite::Duty(0, 68),
+            FanWrite::Auto(0)
+        ]
+    );
+}
+
+#[test]
+fn a_restore_takes_a_curve_paused_for_a_sleep_back_with_the_switch_off() {
+    let machine = Machine::new();
+    let peer = machine.serve(true);
+    peer.run(|p| async move {
+        p.thermal.set_fan_control(curve()).await.unwrap();
+        root(&p).await.prepare_sleep().await.unwrap();
+    });
+    machine.vents.fan_writes();
+    peer.run(|p| async move {
+        root(&p).await.restore().await.unwrap();
+    });
+    assert_eq!(machine.vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+}
+
+#[test]
+fn a_sleep_refused_by_polkit_leaves_the_fans_untouched() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        p.thermal
+            .set_fan_control(FanControl::Fixed(60))
+            .await
+            .unwrap();
+    });
+    machine.vents.fan_writes();
+    machine.serve(false).run(|p| async move {
+        assert!(denied(root(&p).await.prepare_sleep().await));
+        assert_eq!(
+            p.thermal.get_fan_control().await.unwrap(),
+            FanControl::Fixed(60)
+        );
+    });
+    assert_eq!(machine.vents.fan_writes(), []);
+}

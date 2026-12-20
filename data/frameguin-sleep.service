@@ -1,0 +1,19 @@
+[Unit]
+Description=Frameguin fan hand-back before suspend and hibernate
+Documentation=https://github.com/valeronm/frameguin
+# Wanted by sleep.target and ordered before it, which every sleep service
+# pulls in on the way down; the suspend and hibernate targets themselves
+# are reached only once the sleep returns. On most boards the EC keeps a
+# set fan duty through modern standby, where it would leave the fans
+# running in a closed bag.
+Before=sleep.target
+
+[Service]
+Type=oneshot
+# Asks the daemon rather than running one: the bus starts it where none is
+# up, and a fixed duty outlives the daemon that set it, so even a fresh one
+# has fans to hand back.
+ExecStart=busctl call io.github.valeronm.Frameguin /io/github/valeronm/Frameguin io.github.valeronm.Frameguin1 PrepareSleep
+
+[Install]
+WantedBy=sleep.target

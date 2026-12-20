@@ -73,12 +73,26 @@ impl Daemon {
     ) -> fdo::Result<()> {
         self.service.authorize(&header).await?;
         let resent = interface::resend_mirrors(server).await;
+        let resumed = interface::resume_fans(server).await;
         let restored = if self.restore.enabled() {
             interface::each_restorable(server, Op::Restore).await
         } else {
             Ok(())
         };
-        resent.and(restored).map_err(fdo_error)
+        resent.and(resumed).and(restored).map_err(fdo_error)
+    }
+
+    /// What `frameguin-sleep.service` calls on the way down: the fans are
+    /// handed back to the EC, which on most boards would otherwise keep a
+    /// set duty running through the sleep. What was asked for is kept, so
+    /// [`Daemon::restore`] puts it back on the way up.
+    async fn prepare_sleep(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<()> {
+        self.service.authorize(&header).await?;
+        interface::suspend_fans(server).await.map_err(fdo_error)
     }
 
     /// The daemon's version and the path it was started from. The path is the

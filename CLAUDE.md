@@ -583,6 +583,24 @@ the product it was read from.
   and keeping a mirror true is not the switch's to decide, a mirror being
   a claim about the hardware rather than a wanted value. A pad nothing set
   here is left as the other system left it.
+- The fans are the one thing handed back before a sleep:
+  `frameguin-sleep.service`, wanted by and ordered before `sleep.target`
+  — `suspend.target` is reached only after the resume — calls
+  `PrepareSleep` on the root interface, authorized like
+  `Restore`, because where `CONFIG_POWER_S0IX` is on the EC keeps a set
+  duty through modern standby and the fans would run in a closed bag. It
+  writes auto to every fan whatever is recorded, re-asserting auto costing
+  nothing and covering a duty another tool set, and withdraws the fixed
+  duty's mirror before that write rather than once it is taken, the one
+  exception to a mirror moving with the hardware, since the claim ends
+  with the sleep whatever the write does; the wanted value stands, so a fixed duty returns only
+  with the switch on. A followed curve is paused rather than dropped and
+  taken up by the next `Restore` whatever the switch says, being the
+  daemon's own rather than a wanted value — or after a minute of monotonic
+  time, so a suspend called off does not leave it stopped and a tick before
+  the sleep cannot take the fans back. A call rather than a daemon of its
+  own, since a fixed duty outlives the daemon that set it and the bus
+  starts one where none is up.
 - What the pack is asked directly falls into two groups, and the split is why
   one is a feature the battery offers and the other is not. The temperature,
   cell voltages and alarms have no fallback, so they are one operation behind

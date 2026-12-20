@@ -98,7 +98,7 @@ method is a free change.
 
 What the daemon adds over the device is the idle clock and the polkit check
 every setter makes before anything else, and for the fans the thread a
-curve is followed on. The argument check and the skip of
+curve is followed on and the hand-back before a sleep. The argument check and the skip of
 a write already in place are the device's, inside its setter, so a caller
 that came straight to it gets the same answers.
 
@@ -337,4 +337,6 @@ list: presence is the interface being on the bus, and the features a device
 offers beyond presence travel on its own interface. The root interface
 carries only what belongs to no device — the board, the inventory, the
 daemon's build, and the restore switch with the `Restore` call that
-`frameguin-restore.service` makes after a boot and a resume.
+`frameguin-restore.service` makes after a boot and a resume, and the
+`PrepareSleep` call `frameguin-sleep.service` makes before a sleep, which
+hands the fans back to the EC.

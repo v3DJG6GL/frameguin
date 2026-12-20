@@ -27,6 +27,7 @@ use frameguin_contract::DeviceResult;
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::power_led::PowerLed;
+use frameguin_hardware::device::thermal::Thermal;
 use frameguin_hardware::device::touchpad::Touchpad;
 use frameguin_hardware::device::touchscreen::Touchscreen;
 use frameguin_hardware::restore::Restorable;
@@ -118,6 +119,29 @@ pub(crate) async fn resend_mirrors(server: &ObjectServer) -> DeviceResult<()> {
         return Ok(());
     }
     logged::<Touchpad>("resent", "resend", device.resend())
+}
+
+/// A machine with no thermal device has no fans to hand back.
+pub(crate) async fn suspend_fans(server: &ObjectServer) -> DeviceResult<()> {
+    let Ok(thermal) = server.interface::<_, Served<Thermal>>(OBJECT_PATH).await else {
+        return Ok(());
+    };
+    let outcome = thermal.get().await.device().fans().suspend();
+    logged::<Thermal>(
+        "handed the fans back for a sleep on",
+        "hand the fans back on",
+        outcome,
+    )
+}
+
+/// Takes a curve paused for a sleep back at once, whether or not the switch
+/// is on: the curve is the daemon's own, not a wanted value.
+pub(crate) async fn resume_fans(server: &ObjectServer) -> DeviceResult<()> {
+    let Ok(thermal) = server.interface::<_, Served<Thermal>>(OBJECT_PATH).await else {
+        return Ok(());
+    };
+    let outcome = thermal.get().await.device().fans().resume();
+    outcome.inspect_err(|e| eprintln!("could not take the fans back from the EC: {e}"))
 }
 
 async fn one_restorable<D: Restorable>(server: &ObjectServer, op: Op) -> DeviceResult<()>

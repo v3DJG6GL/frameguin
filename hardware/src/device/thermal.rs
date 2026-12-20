@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use frameguin_contract::{
     DeviceError, DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading,
@@ -17,6 +18,12 @@ use crate::mirror::{Mirror, Mirrors};
 use crate::thermal;
 
 const KEY_FAN_DUTY: &str = "fan_duty";
+
+/// How long a curve stays paused for a sleep that has not been followed by
+/// a restore: long enough to cover the way down, short enough that a sleep
+/// called off does not leave the curve stopped. Counted on the monotonic
+/// clock, so time asleep does not run it down.
+const SLEEP_PAUSE: Duration = Duration::from_secs(60);
 
 pub struct Thermal {
     ec: Arc<dyn ThermalEc>,
@@ -156,6 +163,8 @@ struct Driver {
 struct Following {
     curve: FanCurve,
     stepper: CurveStepper,
+    /// Until when a tick leaves the fans to the EC, set for a sleep.
+    paused_until: Option<Instant>,
 }
 
 impl Fans {
@@ -168,10 +177,52 @@ impl Fans {
     /// takes the fans back after the EC handed them to its own curve on a
     /// resume.
     pub fn tick(&self) -> DeviceResult<()> {
+        self.tick_at(Instant::now())
+    }
+
+    fn tick_at(&self, now: Instant) -> DeviceResult<()> {
         let mut held = self.following();
         match held.as_mut() {
-            Some(following) => self.0.follow(following),
+            Some(following) if following.paused_until.is_some_and(|until| now < until) => Ok(()),
+            Some(following) => {
+                following.paused_until = None;
+                self.0.follow(following)
+            }
             None => Ok(()),
+        }
+    }
+
+    /// Hands every fan back to the EC for a sleep, whoever set it: on most
+    /// boards the EC keeps a set duty through modern standby, so the fans
+    /// would run on in a bag. A fixed duty's record ends here, the EC
+    /// dropping the duty on the resume anyway; a curve is kept and its
+    /// ticks paused until [`Fans::resume`], or for [`SLEEP_PAUSE`] where no
+    /// resume comes. Both hold whether or not the EC takes the write.
+    pub fn suspend(&self) -> DeviceResult<()> {
+        self.suspend_at(Instant::now())
+    }
+
+    fn suspend_at(&self, now: Instant) -> DeviceResult<()> {
+        let driver = &self.0;
+        let mut held = self.following();
+        if let Some(following) = held.as_mut() {
+            following.paused_until = Some(now + SLEEP_PAUSE);
+            following.stepper.reset();
+        }
+        driver.fixed.clear(|| Ok(()))?;
+        driver.each_fan(|fan| driver.ec.set_fan_auto(fan))
+    }
+
+    /// Takes a paused curve's fans back at once, for the way up from a
+    /// sleep.
+    pub fn resume(&self) -> DeviceResult<()> {
+        let mut held = self.following();
+        match held.as_mut() {
+            Some(following) if following.paused_until.is_some() => {
+                following.paused_until = None;
+                self.0.follow(following)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -241,11 +292,13 @@ impl Fans {
             }
             FanControl::Curve(curve) => {
                 if let Some(following) = held.as_mut().filter(|held| held.curve == *curve) {
+                    following.paused_until = None;
                     return driver.fixed.clear(|| driver.follow(following));
                 }
                 let mut following = Following {
                     curve: curve.clone(),
                     stepper: CurveStepper::default(),
+                    paused_until: None,
                 };
                 driver.fixed.clear(|| driver.follow(&mut following))?;
                 *held = Some(following);
@@ -336,6 +389,7 @@ impl ThermalControl for Thermal {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use frameguin_contract::{
         CurvePoint, DeviceError, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading,
@@ -779,5 +833,137 @@ mod tests {
                 .unwrap()
                 .contains(&ThermalFeature::FanControl)
         );
+    }
+
+    #[test]
+    fn a_curve_resumed_after_a_sleep_takes_its_duty_at_once() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.sensors.lock().unwrap()[0] = 120;
+        thermal.fans().tick().unwrap();
+        thermal.fans().suspend().unwrap();
+        vents.fan_writes();
+        thermal.fans().resume().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 18)]);
+    }
+
+    #[test]
+    fn a_fixed_duty_is_handed_back_for_a_sleep_and_its_record_ends() {
+        let (thermal, vents) = over(two_fans());
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        vents.fan_writes();
+        thermal.fans().suspend().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn auto_is_written_for_a_sleep_even_with_nothing_held() {
+        let (thermal, vents) = over(two_fans());
+        thermal.fans().suspend().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+    }
+
+    #[test]
+    fn a_sleep_the_ec_refuses_still_pauses_the_curve_and_ends_the_record() {
+        let store = Arc::new(Memory::default());
+        store.set(KEY_FAN_DUTY, Some("60".into()));
+        let vents = Arc::new(Vents {
+            refusing_fan_writes: true,
+            ..Vents::default()
+        });
+        let thermal = Thermal::new(vents.clone(), &holding(&store)).unwrap();
+        thermal
+            .fans()
+            .0
+            .curve
+            .lock()
+            .unwrap()
+            .replace(super::Following {
+                curve: FanCurve {
+                    points: vec![
+                        CurvePoint {
+                            celsius: 40,
+                            percent: 0,
+                        },
+                        CurvePoint {
+                            celsius: 80,
+                            percent: 100,
+                        },
+                    ],
+                },
+                stepper: crate::fan_curve::CurveStepper::default(),
+                paused_until: None,
+            });
+        let now = Instant::now();
+        assert!(thermal.fans().suspend_at(now).is_err());
+        assert_eq!(store.get(KEY_FAN_DUTY), None);
+        assert!(thermal.fans().tick_at(now).is_ok());
+    }
+
+    #[test]
+    fn a_curve_is_kept_through_a_sleep_and_its_ticks_paused() {
+        let (thermal, vents) = over(Vents::default());
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(thermal.set_fan_control(control.clone())).unwrap();
+        vents.fan_writes();
+        let fans = thermal.fans();
+        let now = Instant::now();
+        fans.suspend_at(now).unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        fans.tick_at(now + Duration::from_secs(59)).unwrap();
+        assert_eq!(vents.fan_writes(), []);
+        assert_eq!(ready(thermal.fan_control()), Ok(control));
+        assert!(fans.curve_active());
+    }
+
+    #[test]
+    fn a_resume_takes_a_paused_curves_fans_back_at_once() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        let fans = thermal.fans();
+        fans.suspend().unwrap();
+        vents.fan_writes();
+        fans.resume().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+        fans.tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
+    fn a_resume_writes_nothing_for_a_curve_not_paused() {
+        let (thermal, vents) = over(Vents::default());
+        thermal.fans().resume().unwrap();
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        thermal.fans().resume().unwrap();
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_sleep_called_off_lets_the_curve_go_on_once_the_pause_runs_out() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        let fans = thermal.fans();
+        let now = Instant::now();
+        fans.suspend_at(now).unwrap();
+        vents.fan_writes();
+        fans.tick_at(now + Duration::from_secs(60)).unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+        fans.tick_at(now + Duration::from_secs(61)).unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
+    fn the_same_curve_asked_for_again_ends_the_pause() {
+        let (thermal, vents) = over(Vents::default());
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(thermal.set_fan_control(control.clone())).unwrap();
+        let fans = thermal.fans();
+        fans.suspend().unwrap();
+        ready(thermal.set_fan_control(control)).unwrap();
+        vents.fan_writes();
+        fans.tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
     }
 }

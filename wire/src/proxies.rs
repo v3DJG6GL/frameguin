@@ -44,6 +44,8 @@ pub trait Frameguin {
     async fn set_restore(&self, enabled: bool) -> zbus::Result<()>;
     /// Writes them back now; nothing while the switch is off.
     async fn restore(&self) -> zbus::Result<()>;
+    /// Hands the fans back to the EC before a sleep.
+    async fn prepare_sleep(&self) -> zbus::Result<()>;
 }
 
 /// The haptic touchpad, on its own interface at the same path. Absent from
