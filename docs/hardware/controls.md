@@ -30,6 +30,8 @@ section marks its finding untested, means exactly that.
 | [Touchscreen, panel route](touchscreen.md#persistence) | Unknown | Unknown | Unknown |
 | [USB-C port enable](usb-c.md#persistence) | Kept | Kept | **Lost** |
 | [Input deck mode](chassis.md#persistence) | Kept | Kept | **Lost** |
+| [Fixed fan duty](thermal.md#persistence) | **Lost** | **Lost** | **Lost** |
+| [Fan curve](thermal.md#persistence) | Kept | **Lost** | **Lost** |
 
 On `hx20` and `hx30` the charge current limit is also lost at every
 suspend and shutdown.
@@ -43,3 +45,8 @@ the mode to flash. Every cell of that row is from the source, untested.
 The pad route loses its setting to a fourth event the columns cannot carry —
 the lid opening — and the panel route is the Laptop 12's, where none of the
 pad's findings apply.
+
+The fan curve is the daemon's rather than the EC's: the daemon hands the
+fans back before a sleep, as it does a fixed duty, and takes them again on
+the resume, so its Suspend cell holds while the daemon runs. Every cell of
+the two fan rows is from the source, untested.
