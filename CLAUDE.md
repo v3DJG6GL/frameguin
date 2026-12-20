@@ -295,7 +295,9 @@ it and the non-obvious constraints.
   power-offs it forced, apart from `ec.rs` for the same reason —
   `fan_curve.rs` what duty a curve asks of a fan at a temperature and the
   step a tick takes toward it, apart from the thermal device so the
-  stepping is testable without an EC or a clock —
+  stepping is testable without an EC or a clock — `blink.rs` when a reader
+  waiting for a finger has the power LED lit or dark and when a run of
+  that ends, apart from the power LED device for the same reason —
   `pd_controller.rs` what a PD controller reads of a port's state, cable,
   contract and bus and where each board's controllers sit, apart from
   `ec.rs` for the same reason — `edid.rs` what a
