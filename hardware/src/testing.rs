@@ -373,10 +373,11 @@ impl PowerLedEc for LedEc {
 }
 
 /// A LED class with one node, or none, keeping the kernel's account of
-/// whether the LED is held dark.
+/// whether the LED is held dark or held lit.
 pub struct Leds {
     pub controllable: bool,
     pub dark: Mutex<bool>,
+    pub lit: Mutex<bool>,
     pub refusing_release: bool,
     pub log: Log,
 }
@@ -386,6 +387,7 @@ impl Default for Leds {
         Self {
             controllable: true,
             dark: Mutex::new(false),
+            lit: Mutex::new(false),
             refusing_release: false,
             log: Log::default(),
         }
@@ -401,6 +403,10 @@ impl LedClass for Leds {
         self.controllable && *self.dark.lock().unwrap()
     }
 
+    fn held(&self) -> bool {
+        self.held_dark() || *self.lit.lock().unwrap()
+    }
+
     fn darken(&self) -> DeviceResult<()> {
         if !self.controllable {
             return Err(DeviceError::NotSupported(
@@ -408,7 +414,21 @@ impl LedClass for Leds {
             ));
         }
         *self.dark.lock().unwrap() = true;
+        *self.lit.lock().unwrap() = false;
         self.log.lock().unwrap().push("darken".into());
+        Ok(())
+    }
+
+    fn flash(&self, lit: bool) -> DeviceResult<()> {
+        if !self.controllable {
+            return Err(DeviceError::NotSupported(
+                "the kernel has no node to hold this LED with".into(),
+            ));
+        }
+        *self.dark.lock().unwrap() = !lit;
+        *self.lit.lock().unwrap() = lit;
+        let phase = if lit { "lit" } else { "dark" };
+        self.log.lock().unwrap().push(phase.into());
         Ok(())
     }
 

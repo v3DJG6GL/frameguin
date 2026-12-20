@@ -1,5 +1,5 @@
 //! The EC's LEDs through the kernel's LED class, which is how either is
-//! switched off.
+//! switched off and how the power LED is blinked.
 //!
 //! Nothing here talks to `framework_lib`: the EC has no off for the power
 //! LED (its level command rejects 0, and its BBRAM slot reads a 0 back as
@@ -8,7 +8,8 @@
 //! What a device needs of it is [`LedClass`]; [`Sysfs`] is the class
 //! itself.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use frameguin_contract::{DeviceError, DeviceResult};
 
@@ -20,9 +21,17 @@ pub trait LedClass: Send + Sync {
     /// Whether the kernel is holding the LED dark in the exact arrangement
     /// [`LedClass::darken`] leaves.
     fn held_dark(&self) -> bool;
-    /// Takes the LED off the EC's policy and darkens it; refused where the
-    /// kernel has no node to hold the LED with.
+    /// Whether the kernel holds the LED off the EC's policy at all, lit or
+    /// dark.
+    fn held(&self) -> bool;
+    /// Takes the LED off the EC's policy and darkens it, putting back any
+    /// colors [`LedClass::flash`] moved; refused where the kernel has no
+    /// node to hold the LED with.
     fn darken(&self) -> DeviceResult<()>;
+    /// One phase of a blink: takes the LED off the EC's policy where it is
+    /// still on it, and lights it on white or darkens it. Refused where
+    /// [`LedClass::darken`] is.
+    fn flash(&self, lit: bool) -> DeviceResult<()>;
     /// Gives an LED held dark back to the EC; leaves one parked lit on another
     /// trigger alone.
     fn release(&self) -> DeviceResult<()>;
@@ -35,6 +44,9 @@ pub trait LedClass: Send + Sync {
 /// re-probe is a reboot, which the daemon does not outlive.
 pub(crate) struct Sysfs {
     dir: Option<PathBuf>,
+    /// The node's `multi_intensity` as found, while a flash has it on
+    /// white alone.
+    tint: Mutex<Option<String>>,
 }
 
 impl Sysfs {
@@ -65,7 +77,43 @@ impl Sysfs {
                     && std::fs::read_to_string(dir.join("trigger"))
                         .is_ok_and(|listed| triggers(&listed).any(|(name, _)| name == AUTO_TRIGGER))
             });
-        Self { dir }
+        Self {
+            dir,
+            tint: Mutex::new(None),
+        }
+    }
+
+    fn node(&self) -> DeviceResult<&Path> {
+        self.dir.as_deref().ok_or_else(|| {
+            DeviceError::NotSupported("the kernel has no node to hold this LED with".into())
+        })
+    }
+
+    fn active(&self) -> Option<String> {
+        let listed = std::fs::read_to_string(self.dir.as_ref()?.join("trigger")).ok()?;
+        active_in(&listed).map(str::to_owned)
+    }
+
+    /// The driver's default intensities light the first color the EC
+    /// lists, red where the LED has it, so a multicolor LED is put on white
+    /// alone before a flash lights it.
+    fn whiten(&self, dir: &Path, full: &str) -> DeviceResult<()> {
+        let Ok(index) = std::fs::read_to_string(dir.join("multi_index")) else {
+            return Ok(());
+        };
+        let Some(white) = whitened(&index, full) else {
+            return Ok(());
+        };
+        let found = std::fs::read_to_string(dir.join("multi_intensity"))?;
+        if found.split_whitespace().eq(white.split_whitespace()) {
+            return Ok(());
+        }
+        let mut tint = self.tint.lock().unwrap_or_else(PoisonError::into_inner);
+        if tint.is_none() {
+            *tint = Some(found.trim().to_owned());
+        }
+        std::fs::write(dir.join("multi_intensity"), white)?;
+        Ok(())
     }
 }
 
@@ -86,12 +134,13 @@ impl LedClass for Sysfs {
         let Some(dir) = &self.dir else {
             return false;
         };
-        let Ok(listed) = std::fs::read_to_string(dir.join("trigger")) else {
-            return false;
-        };
-        active_in(&listed) == Some(NO_TRIGGER)
+        self.held()
             && std::fs::read_to_string(dir.join("brightness"))
                 .is_ok_and(|value| value.trim() == "0")
+    }
+
+    fn held(&self) -> bool {
+        self.active().as_deref() == Some(NO_TRIGGER)
     }
 
     /// Through the kernel rather than by sending `EC_CMD_LED_CONTROL` to the
@@ -104,11 +153,36 @@ impl LedClass for Sysfs {
     /// never re-asserts, so a write underneath one leaves the file naming a
     /// policy no longer in force.
     fn darken(&self) -> DeviceResult<()> {
-        let dir = self.dir.as_deref().ok_or_else(|| {
-            DeviceError::NotSupported("the kernel has no node to hold this LED with".into())
-        })?;
+        let dir = self.node()?;
         std::fs::write(dir.join("trigger"), NO_TRIGGER)?;
         std::fs::write(dir.join("brightness"), "0")?;
+        // Written dark: an intensity write re-sends the brightness standing.
+        let found = self
+            .tint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(found) = found {
+            std::fs::write(dir.join("multi_intensity"), found)?;
+        }
+        Ok(())
+    }
+
+    /// The trigger is written only where another is attached: each write
+    /// here is an EC command, and a blink makes four a second.
+    fn flash(&self, lit: bool) -> DeviceResult<()> {
+        let dir = self.node()?;
+        if !self.held() {
+            std::fs::write(dir.join("trigger"), NO_TRIGGER)?;
+        }
+        if !lit {
+            std::fs::write(dir.join("brightness"), "0")?;
+            return Ok(());
+        }
+        let full = std::fs::read_to_string(dir.join("max_brightness"))?;
+        let full = full.trim();
+        self.whiten(dir, full)?;
+        std::fs::write(dir.join("brightness"), full)?;
         Ok(())
     }
 
@@ -148,9 +222,22 @@ fn active_in(listed: &str) -> Option<&str> {
     triggers(listed).find_map(|(name, active)| active.then_some(name))
 }
 
+/// The intensities lighting white alone at `full`, in the order a
+/// `multi_index` listing names the colors; None where it names no white.
+fn whitened(index: &str, full: &str) -> Option<String> {
+    let colors: Vec<&str> = index.split_whitespace().collect();
+    colors.contains(&"white").then(|| {
+        colors
+            .iter()
+            .map(|color| if *color == "white" { full } else { "0" })
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AUTO_TRIGGER, NO_TRIGGER, active_in, triggers};
+    use super::{AUTO_TRIGGER, NO_TRIGGER, active_in, triggers, whitened};
 
     /// A `trigger` file as the kernel writes it, shortened. Which trigger is
     /// in effect is carried by brackets and nothing else, so the parsing is
@@ -182,5 +269,19 @@ mod tests {
         let active = LISTED.replace("chromeos-auto", "[chromeos-auto]");
         assert!(triggers(&active).any(|(name, _)| name == AUTO_TRIGGER));
         assert!(triggers(LISTED).any(|(name, _)| name == AUTO_TRIGGER));
+    }
+
+    #[test]
+    fn white_alone_is_lit_in_the_order_the_node_lists_its_colors() {
+        assert_eq!(
+            whitened("red green blue yellow white amber\n", "100").as_deref(),
+            Some("0 0 0 0 100 0")
+        );
+        assert_eq!(whitened("white", "100").as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn a_node_with_no_white_is_left_its_colors() {
+        assert_eq!(whitened("red green blue", "100"), None);
     }
 }
