@@ -352,7 +352,9 @@ it and the non-obvious constraints.
   around it. The `Sink` it reports into decides the report's form: a toast
   where the window is on screen, otherwise a desktop notification for a
   refusal; a window closed to the tray is left alone and reloads its rows
-  when next shown. Controls the tray cannot set (the touchpad, the USB-C ports, the input
+  when next shown. `apply_fan_control` answers whether its write landed,
+  and a tray write settles a hidden window's pending curve draft, the
+  later state assertion winning. Controls the tray cannot set (the touchpad, the USB-C ports, the input
   deck) write inline
   in their handler — one caller needs no shared function, and giving it one
   would be ceremony. Either way a handler answers `window/widgets.rs`, or
@@ -404,7 +406,7 @@ it and the non-obvious constraints.
   nothing of it, and polkit stays the authorization. Nothing checks that a
   handler asks.
 - The tray holds what gets changed on the move or several times a day — the
-  charging, the touchscreen — and leaves a setting picked once and kept, such
+  charging, the touchscreen, the fans' presets — and leaves a setting picked once and kept, such
   as an LED's level, to the window. It offers one item per control, not
   per value, and every item takes the same shape: a submenu over the states
   it offers, named after the one in force. A value dialled in from the window

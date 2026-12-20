@@ -22,6 +22,7 @@ use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use frameguin_modelview::fan::{FanPick, FanRows};
 use frameguin_modelview::rows::Custom;
 use gtk4::gio;
 use gtk4::glib;
@@ -74,6 +75,10 @@ impl AppState {
             )
         })
         .clone()
+    }
+
+    fn built_ui(&self) -> Option<Rc<Ui>> {
+        self.window.borrow().as_ref().map(|(_, ui)| ui.clone())
     }
 
     fn shown_ui(&self) -> Option<Rc<Ui>> {
@@ -168,6 +173,28 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                         && let Some(control) = &controls.touchscreen
                     {
                         window::touchscreen::apply(sink, control, enabled).await;
+                    }
+                }
+                TrayEvent::SetFans(row) => {
+                    if let Some(FanPick::Send(setting)) = FanRows::at(row)
+                        && let Ok(controls) = state.daemon.controls().await
+                        && let Some(control) = &controls.thermal
+                    {
+                        // No question: only a fixed stop asks, and the tray offers none.
+                        let landed = window::fans::apply_fan_control(
+                            sink,
+                            control,
+                            setting,
+                            Custom::Rederive,
+                        )
+                        .await;
+                        // A hidden window's draft is older than this write.
+                        if landed
+                            && matches!(sink, Sink::Tray { .. })
+                            && let Some(ui) = state.built_ui()
+                        {
+                            ui.fans_superseded();
+                        }
                     }
                 }
                 TrayEvent::ShowBattery => app

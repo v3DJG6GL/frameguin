@@ -6,7 +6,9 @@
 
 use std::rc::Rc;
 
-use frameguin_contract::{BatteryFeature, BatteryState, ChargeCurrentLimit, FanControl, PortState};
+use frameguin_contract::{
+    BatteryFeature, BatteryState, ChargeCurrentLimit, FanControl, PortState, ThermalFeature,
+};
 use frameguin_model::control::Controls;
 use frameguin_model::control::battery::ChargeSpeeds;
 use frameguin_model::port::Placement;
@@ -14,6 +16,7 @@ use frameguin_modelview::battery::{
     ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
     reading::{battery_summary, percent_label},
 };
+use frameguin_modelview::fan::{FanPick, FanRows, setting_label};
 use frameguin_modelview::ports::supply_summary;
 use frameguin_modelview::touchscreen::{state_at, state_labels, state_row};
 use frameguin_wire::Bus;
@@ -45,6 +48,9 @@ pub(crate) enum TrayEvent {
     /// and a suspend moves it — so "off" has to still mean off when it
     /// arrives, rather than inverting whatever the app believes by then.
     SetTouchscreen(bool),
+    /// A row of [`FanRows::preset_labels`], each of which names one setting —
+    /// the state to move to, carried as its row so the event stays a value.
+    SetFans(usize),
     Quit,
 }
 
@@ -107,7 +113,7 @@ impl ksni::Tray for TrayIcon {
     /// have been.
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
-        let groups: [Vec<ksni::MenuItem<Self>>; 4] = [
+        let groups: [Vec<ksni::MenuItem<Self>>; 5] = [
             vec![
                 StandardItem {
                     label: "Open".into(),
@@ -125,6 +131,7 @@ impl ksni::Tray for TrayIcon {
             .into_iter()
             .flatten()
             .collect(),
+            self.fans_item().into_iter().collect(),
             self.touchscreen_item().into_iter().collect(),
             vec![
                 StandardItem {
@@ -318,6 +325,30 @@ impl TrayIcon {
     }
 }
 
+impl TrayIcon {
+    /// Automatic and the preset curves; a fixed speed or a curve of the
+    /// user's marks no row and is named in the title instead. Gated on the
+    /// board offering it and on a reading.
+    fn fans_item(&self) -> Option<ksni::MenuItem<Self>> {
+        if self.values.fans_offered != Some(true) {
+            return None;
+        }
+        let setting = self.values.fan_control.as_ref()?;
+        let unlisted = setting_label(setting);
+        Some(radio_submenu(
+            "Fans",
+            FanRows::preset_row(setting),
+            unlisted.as_deref(),
+            FanRows::preset_labels(),
+            |tray, row| {
+                if let Some(FanPick::Send(_)) = FanRows::at(row) {
+                    tray.send(TrayEvent::SetFans(row));
+                }
+            },
+        ))
+    }
+}
+
 /// What a caller knows about the tray's state. A field left None is one this
 /// caller cannot speak for, and the menu keeps what it already holds — a
 /// write speaks for its own value and nothing else, and the capacity the
@@ -344,6 +375,9 @@ pub(crate) struct TrayValues {
     /// None until the first read, which a machine with no panel to switch
     /// never makes.
     pub(crate) touchscreen: Option<bool>,
+    /// Whether the board lets the fans be set, pushed in with the detected
+    /// controls.
+    pub(crate) fans_offered: Option<bool>,
     pub(crate) fan_control: Option<FanControl>,
 }
 
@@ -360,6 +394,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            fans_offered,
             fan_control,
         } = self;
         battery.is_none()
@@ -370,6 +405,7 @@ impl TrayValues {
             && charge_speeds.is_none()
             && charge_current_limit.is_none()
             && touchscreen.is_none()
+            && fans_offered.is_none()
             && fan_control.is_none()
     }
 
@@ -383,6 +419,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            fans_offered,
             fan_control,
         } = incoming;
         self.battery = battery.or(self.battery);
@@ -393,6 +430,7 @@ impl TrayValues {
         self.charge_speeds = charge_speeds.or(self.charge_speeds);
         self.charge_current_limit = charge_current_limit.or(self.charge_current_limit);
         self.touchscreen = touchscreen.or(self.touchscreen);
+        self.fans_offered = fans_offered.or(self.fans_offered);
         self.fan_control = fan_control.or(self.fan_control.take());
     }
 
@@ -405,6 +443,12 @@ impl TrayValues {
                 .as_ref()
                 .map(|battery| battery.features().to_vec()),
             placement: controls.ports.as_ref().map(|ports| ports.placement()),
+            fans_offered: Some(
+                controls
+                    .thermal
+                    .as_ref()
+                    .is_some_and(|thermal| thermal.has(ThermalFeature::FanControl)),
+            ),
             ..Self::default()
         }
     }
@@ -486,6 +530,11 @@ pub(crate) async fn refresh_tray(handle: &ksni::blocking::Handle<TrayIcon>, daem
     }
     if let Some(touchscreen) = &controls.touchscreen {
         values.touchscreen = touchscreen.read().await.ok();
+    }
+    if let Some(thermal) = &controls.thermal
+        && thermal.has(ThermalFeature::FanControl)
+    {
+        values.fan_control = thermal.fan_control().await.ok();
     }
     tray_push(handle, values);
 }

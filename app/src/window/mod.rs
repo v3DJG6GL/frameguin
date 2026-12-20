@@ -86,6 +86,13 @@ impl Ui {
             .await
     }
 
+    /// Drops a curve draft a tray write to the fans has overtaken while the
+    /// window was hidden, so the window shows what the tray set when next
+    /// shown.
+    pub(crate) fn fans_superseded(&self) {
+        self.fans.superseded();
+    }
+
     fn sync_tray(&self, values: TrayValues) {
         if let Some(handle) = &self.tray {
             tray_push(handle, values);

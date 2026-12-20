@@ -241,6 +241,12 @@ impl Group {
         self.state.is_visible()
     }
 
+    /// Settles a tray write the window did not see, the state it asserted
+    /// being later than any draft here.
+    pub(crate) fn superseded(&self) {
+        self.editor.discard();
+    }
+
     /// Moves the widgets onto the setting without their handlers writing it
     /// back, and makes them usable — a row is only ever filled from a read
     /// that succeeded. A draft of the user's not yet applied outlasts any
@@ -419,20 +425,21 @@ fn describe(combo: &adw::ComboRow) {
     combo.set_subtitle(&description);
 }
 
-/// The one write for the fans. The window's combo, slider and Apply all come
-/// here, so none of them can drift from the others on what it reports or
-/// what it tells the tray.
+/// The one write for the fans. The window's combo, slider and Apply and the
+/// tray's presets all come here, so none of them can drift from the others on
+/// what it reports or what it tells the tray.
 ///
 /// Shown from a read after every write, taken or refused: a fixed speed reads
 /// back as the firmware's own once the host has slept, and a refused write
 /// can leave the combo on a row the fans never took. A refused write keeps
 /// the editor's draft, and the combo on Custom with Apply still offered.
+/// Answers whether the write landed.
 pub(crate) async fn apply_fan_control(
     sink: Sink<'_>,
     control: &Thermal,
     setting: FanControl,
     custom: Custom,
-) {
+) -> bool {
     let (written, custom) = match control.set_fan_control(&setting).await {
         Ok(()) => {
             if let Sink::Window(ui) = sink {
@@ -445,12 +452,14 @@ pub(crate) async fn apply_fan_control(
             (None, Custom::Rederive)
         }
     };
+    let landed = written.is_some();
     // The tray is told what was written where the read after it fails.
     let Some(read) = control.fan_control().await.ok().or(written) else {
-        return;
+        return landed;
     };
     if let Sink::Window(ui) = sink {
         ui.fans.show(ui, &read, custom);
     }
     sink.push_tray(TrayValues::fan_control(read));
+    landed
 }
