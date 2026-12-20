@@ -40,6 +40,8 @@ enum Touch {
 struct Shape {
     platform: Platform,
     power_led_custom: bool,
+    /// A fingerprint reader in the power button.
+    fingerprint: bool,
     charging_led: bool,
     touch: Option<Touch>,
     haptic_touchpad: bool,
@@ -61,6 +63,7 @@ const BOARDS: &[(&str, Shape)] = &[
         Shape {
             platform: Platform::Laptop13ProUltra3,
             power_led_custom: true,
+            fingerprint: true,
             charging_led: true,
             touch: Some(Touch::Pad),
             haptic_touchpad: true,
@@ -79,6 +82,7 @@ const BOARDS: &[(&str, Shape)] = &[
         Shape {
             platform: Platform::Laptop13Gen11,
             power_led_custom: false,
+            fingerprint: true,
             charging_led: false,
             touch: None,
             haptic_touchpad: false,
@@ -97,6 +101,7 @@ const BOARDS: &[(&str, Shape)] = &[
         Shape {
             platform: Platform::Laptop13AmdAi300,
             power_led_custom: true,
+            fingerprint: true,
             charging_led: true,
             touch: None,
             haptic_touchpad: false,
@@ -115,6 +120,7 @@ const BOARDS: &[(&str, Shape)] = &[
         Shape {
             platform: Platform::Laptop12Gen13,
             power_led_custom: true,
+            fingerprint: false,
             charging_led: true,
             touch: Some(Touch::Panel),
             haptic_touchpad: false,
@@ -133,6 +139,7 @@ const BOARDS: &[(&str, Shape)] = &[
         Shape {
             platform: Platform::Laptop16Amd7040,
             power_led_custom: true,
+            fingerprint: true,
             charging_led: true,
             touch: None,
             haptic_touchpad: false,
@@ -223,6 +230,7 @@ fn machine(shape: &Shape, refusing: bool) -> Detected {
                 ..LedEc::on(shape.platform, shape.power_led_custom)
             }),
             Box::new(Leds::default()),
+            shape.fingerprint,
             &mirrors,
         )),
         charging_led: shape
@@ -268,7 +276,8 @@ fn machine(shape: &Shape, refusing: bool) -> Detected {
     }
 }
 
-/// The stubs' panel, camera and reader are the Laptop 13 Pro's.
+/// The stubs' panel and camera are the Laptop 13 Pro's; their reader is the
+/// one id the Laptop 13 and the Laptop 16 share.
 fn parts(shape: &Shape) -> Vec<part::Identity> {
     let mut parts = vec![battery_identity()];
     if shape.haptic_touchpad {
@@ -277,6 +286,8 @@ fn parts(shape: &Shape) -> Vec<part::Identity> {
     if shape.platform == Platform::Laptop13ProUltra3 {
         parts.push(display_identity());
         parts.push(part::of_usb(PartKind::Camera, &webcam()));
+    }
+    if shape.fingerprint {
         parts.push(part::of_usb(PartKind::Fingerprint, &reader()));
     }
     parts

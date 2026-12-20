@@ -1,4 +1,5 @@
-//! The store for what cannot be read back, and for what was asked for.
+//! The store for what cannot be read back, for what was asked for, and
+//! for the daemon's own settings.
 //!
 //! The haptic touchpad ACKs `GET_FEATURE` with zeros, the charge current
 //! limit has no readback in any command version, and the touch panel's own
@@ -11,8 +12,9 @@
 //! but the line.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const STATE_FILE: &str = "/var/lib/frameguin/state";
 
@@ -35,6 +37,33 @@ pub(crate) trait Stored: Sized + Send {
 
     fn load(store: &dyn Store, key: &str) -> Option<Self> {
         store.get(key).and_then(|v| Self::from_stored(&v))
+    }
+}
+
+/// A value the daemon keeps for itself under one key: a policy it carries
+/// out, or a note of its own work, rather than a claim about the hardware
+/// or a value to write back — so no lifetime ends it and no switch drops it.
+pub(crate) struct Setting<V> {
+    store: Arc<dyn Store>,
+    key: &'static str,
+    value: PhantomData<V>,
+}
+
+impl<V: Stored> Setting<V> {
+    pub(crate) fn new(store: Arc<dyn Store>, key: &'static str) -> Self {
+        Self {
+            store,
+            key,
+            value: PhantomData,
+        }
+    }
+
+    pub(crate) fn current(&self) -> Option<V> {
+        V::load(self.store.as_ref(), self.key)
+    }
+
+    pub(crate) fn set(&self, value: Option<&V>) {
+        self.store.set(self.key, value.map(Stored::stored));
     }
 }
 

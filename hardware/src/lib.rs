@@ -33,9 +33,10 @@
 //! chip's registers say limits the charge rate, `platform` which board the
 //! DMI strings name, `extender` what the battery extender command carries,
 //! `edid` what a panel's own block says it is, `state` the store for what
-//! cannot be read back and what was asked for, `lifetime` what holds a
-//! mirrored value and how to tell it still does, [`mirror`] the mirror a
-//! device reads and writes such a value through, [`restore`] what a control
+//! cannot be read back, what was asked for and the daemon's own settings,
+//! `lifetime` what holds a mirrored value and how to tell it still does,
+//! [`mirror`] the mirror a device reads and writes such a value through,
+//! [`restore`] what a control
 //! was asked to be and the switch that has it written back after firmware
 //! has moved it, [`part`] what a device is as a part of the machine, `udev`
 //! what udev resolved about one, `sysfs` a class or bus directory's name

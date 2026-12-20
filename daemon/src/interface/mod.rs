@@ -145,6 +145,23 @@ pub(crate) async fn resume_fans(server: &ObjectServer) -> DeviceResult<()> {
     outcome.inspect_err(|e| eprintln!("could not take the fans back from the EC: {e}"))
 }
 
+/// A machine with no power LED has no blink to end before a sleep.
+pub(crate) async fn suspend_blink(server: &ObjectServer) -> DeviceResult<()> {
+    let Ok(power_led) = server.interface::<_, Served<PowerLed>>(OBJECT_PATH).await else {
+        return Ok(());
+    };
+    let outcome = power_led.get().await.device().blink().suspend().await;
+    outcome.inspect_err(|e| eprintln!("could not hand the power LED back for a sleep: {e}"))
+}
+
+/// Lets a blink start again after a sleep, whether or not the switch is on:
+/// the blink is the daemon's own, not a wanted value.
+pub(crate) async fn resume_blink(server: &ObjectServer) {
+    if let Ok(power_led) = server.interface::<_, Served<PowerLed>>(OBJECT_PATH).await {
+        power_led.get().await.device().blink().resume().await;
+    }
+}
+
 async fn one_restorable<D: Restorable>(server: &ObjectServer, op: Op) -> DeviceResult<()>
 where
     Served<D>: Interface,

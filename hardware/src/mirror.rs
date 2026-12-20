@@ -7,9 +7,9 @@ use frameguin_contract::DeviceResult;
 
 use crate::lifetime::{Evidence, Holders, Lifetime};
 use crate::restore::{Restore, Wanted};
-use crate::state::{Store, Stored};
+use crate::state::{Setting, Store, Stored};
 
-/// Where a device's mirrors and wanted values are cut from.
+/// Where a device's mirrors, wanted values and settings are cut from.
 pub struct Mirrors {
     store: Arc<dyn Store>,
     holders: Holders,
@@ -26,6 +26,10 @@ impl Mirrors {
 
     pub(crate) fn wanted<V: Stored>(&self, name: &str) -> Wanted<V> {
         self.restore().wanted(name)
+    }
+
+    pub(crate) fn setting<V: Stored>(&self, key: &'static str) -> Setting<V> {
+        Setting::new(self.store.clone(), key)
     }
 
     pub(crate) fn value<V: Stored>(&self, key: &str, lifetime: Lifetime) -> Mirror<V> {

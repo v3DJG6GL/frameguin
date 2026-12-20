@@ -411,6 +411,16 @@ impl PowerLedLevel {
     }
 }
 
+/// What the power button LED offers past its levels.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+#[zvariant(signature = "s")]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerLedFeature {
+    /// Blinking while the fingerprint reader in the button waits for a
+    /// finger.
+    FingerprintBlink,
+}
+
 /// What is on the other end of a USB-C port, as the controller's Type-C
 /// state machine has it. `Nothing` is an empty port, and the only value that
 /// says so — a port with nothing in it still reports roles, which mean

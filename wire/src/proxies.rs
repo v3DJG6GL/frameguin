@@ -5,7 +5,8 @@ use frameguin_contract::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
     DeckMode, DeckState, ExtenderState, FanControl, FanDuty, Identity, PortSet, PortState,
-    PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    PowerLedFeature, PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout, ThermalState,
+    Thresholds, Throttle,
 };
 
 use crate::{BUS_NAME, OBJECT_PATH};
@@ -86,6 +87,9 @@ pub trait PowerLed {
     async fn get_levels(&self) -> zbus::Result<Vec<PowerLedLevel>>;
     async fn set_level(&self, level: PowerLedLevel) -> zbus::Result<()>;
     async fn set_brightness(&self, percent: u8) -> zbus::Result<()>;
+    async fn get_features(&self) -> zbus::Result<Vec<PowerLedFeature>>;
+    async fn get_fingerprint_blink(&self) -> zbus::Result<bool>;
+    async fn set_fingerprint_blink(&self, enabled: bool) -> zbus::Result<()>;
 }
 
 /// Absent from the bus where the kernel has no node for the charging LED that

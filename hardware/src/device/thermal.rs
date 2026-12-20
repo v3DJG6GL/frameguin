@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use frameguin_contract::{
     CurvePoint, DeviceError, DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor,
@@ -15,18 +15,12 @@ use crate::ec::{Ec, ThermalEc};
 use crate::fan_curve::CurveStepper;
 use crate::lifetime::Lifetime;
 use crate::mirror::{Mirror, Mirrors};
-use crate::restore::{Restorable, Wanted};
+use crate::restore::{Restorable, SLEEP_PAUSE, Wanted};
 use crate::state::Stored;
 use crate::thermal;
 
 const KEY_FAN_DUTY: &str = "fan_duty";
 const KEY_FAN_CONTROL: &str = "fan_control";
-
-/// How long a curve stays paused for a sleep that has not been followed by
-/// a restore: long enough to cover the way down, short enough that a sleep
-/// called off does not leave the curve stopped. Counted on the monotonic
-/// clock, so time asleep does not run it down.
-const SLEEP_PAUSE: Duration = Duration::from_mins(1);
 
 /// `auto`, `fixed:40`, or `curve:40/0,60/40`; a value that fails its check
 /// is not one the store names.

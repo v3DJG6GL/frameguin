@@ -4,10 +4,17 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::Duration;
 
 use frameguin_contract::DeviceResult;
 
 use crate::state::{Store, Stored};
+
+/// How long what the daemon runs itself stays paused for a sleep that has
+/// not been followed by a restore: long enough to cover the way down, short
+/// enough that a sleep called off does not leave it stopped. Counted on the
+/// monotonic clock, so time asleep does not run it down.
+pub(crate) const SLEEP_PAUSE: Duration = Duration::from_mins(1);
 
 const KEY_RESTORE: &str = "restore";
 const WANTED_PREFIX: &str = "wanted_";

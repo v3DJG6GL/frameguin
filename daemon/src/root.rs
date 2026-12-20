@@ -74,6 +74,7 @@ impl Daemon {
         self.service.authorize(&header).await?;
         let resent = interface::resend_mirrors(server).await;
         let resumed = interface::resume_fans(server).await;
+        interface::resume_blink(server).await;
         let restored = if self.restore.enabled() {
             interface::each_restorable(server, Op::Restore).await
         } else {
@@ -84,16 +85,19 @@ impl Daemon {
 
     /// What `frameguin-sleep.service` calls on the way down: the fans are
     /// handed back to the EC, which on most boards would otherwise keep a
-    /// set duty running through the sleep. A followed curve is only paused,
-    /// and [`Daemon::restore`] takes it up again; a fixed duty comes back
-    /// only where the restore switch kept it.
+    /// set duty running through the sleep, and a blink hands the power LED
+    /// back. A followed curve is only paused, and [`Daemon::restore`] takes
+    /// it up again; a fixed duty comes back only where the restore switch
+    /// kept it.
     async fn prepare_sleep(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<()> {
         self.service.authorize(&header).await?;
-        interface::suspend_fans(server).await.map_err(fdo_error)
+        let fans = interface::suspend_fans(server).await;
+        let blink = interface::suspend_blink(server).await;
+        fans.and(blink).map_err(fdo_error)
     }
 
     /// The daemon's version and the path it was started from. The path is the

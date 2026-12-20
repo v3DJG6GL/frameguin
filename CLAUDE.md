@@ -313,8 +313,10 @@ it and the non-obvious constraints.
   holds a mirrored value and whether it still holds it, where `dmi.rs`
   answers for the machine, which is the difference between a fact a reboot or
   a sleep changes and one that outlives both, `state.rs`
-  the keyed store for what cannot be read back and what was asked for, and
-  the spelling a value takes in it, `mirror.rs` the mirror a
+  the keyed store for what cannot be read back, what was asked for and the
+  daemon's own settings — a policy it carries out, which no holder's life
+  ends and no switch drops — and the spelling a value takes in it,
+  `mirror.rs` the mirror a
   device reads and writes such a value through, declared under its own key
   and the `Lifetime` of whatever holds it, `restore.rs` the `Wanted` beside
   a mirror for what firmware moves back and the switch that has it written
@@ -626,7 +628,7 @@ the product it was read from.
   not among them: its lifetime ends on the very resume the call follows,
   so by then it claims nothing, and bringing the duty back is its wanted
   value's.
-- The fans are the one thing handed back before a sleep:
+- The fans and a blinking power LED are what is handed back before a sleep:
   `frameguin-sleep.service`, wanted by and ordered before `sleep.target`
   — `suspend.target` is reached only after the resume — calls
   `PrepareSleep` on the root interface, authorized like
@@ -641,7 +643,10 @@ the product it was read from.
   taken up by the next `Restore` whatever the switch says, being the
   daemon's own rather than a wanted value — or after a minute of monotonic
   time, so a suspend called off does not leave it stopped and a tick before
-  the sleep cannot take the fans back. A call rather than a daemon of its
+  the sleep cannot take the fans back. A blink is ended and its LED handed
+  back, and none starts until the next `Restore` or the same minute,
+  so a prompt on the way down cannot leave the LED held through the sleep.
+  A call rather than a daemon of its
   own, since a fixed duty outlives the daemon that set it and the bus
   starts one where none is up.
 - What the pack is asked directly falls into two groups, and the split is why

@@ -7,9 +7,9 @@ use frameguin_contract::{
     ChargeCurrentLimit, ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
     ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult,
     EcLog, EcLogControl, ExtenderState, FanControl, FanDuty, PortSet, PortState, PortsControl,
-    PowerLedControl, PowerLedLevel, PrivacyState, PrivacySwitchesControl, ThermalControl,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, TouchpadControl,
-    TouchscreenControl, UsbControl,
+    PowerLedControl, PowerLedFeature, PowerLedLevel, PrivacyState, PrivacySwitchesControl,
+    ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::{FrameguinProxy, Proxies, from_bus_error, proxy};
@@ -234,5 +234,17 @@ impl PowerLedControl for Bus {
 
     async fn set_brightness(&self, percent: u8) -> DeviceResult<()> {
         call(self.devices.power_led.set_brightness(percent)).await
+    }
+
+    async fn features(&self) -> DeviceResult<Vec<PowerLedFeature>> {
+        call(self.devices.power_led.get_features()).await
+    }
+
+    async fn fingerprint_blink(&self) -> DeviceResult<bool> {
+        call(self.devices.power_led.get_fingerprint_blink()).await
+    }
+
+    async fn set_fingerprint_blink(&self, enabled: bool) -> DeviceResult<()> {
+        call(self.devices.power_led.set_fingerprint_blink(enabled)).await
     }
 }
