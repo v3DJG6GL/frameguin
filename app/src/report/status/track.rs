@@ -11,7 +11,7 @@ use frameguin_modelview::track::{Mark, Track};
 use gtk4 as gtk;
 use gtk4::cairo;
 
-use crate::report::status::layers;
+use crate::layers;
 use crate::report::value_label;
 
 /// A `PreferencesRow` gives a child of its own none of an action row's
@@ -172,17 +172,6 @@ impl TrackView {
     }
 }
 
-fn select_tick_font(area: &gtk::DrawingArea, cr: &cairo::Context) {
-    let font = area.pango_context().font_description();
-    let family = font.as_ref().and_then(gtk::pango::FontDescription::family);
-    cr.select_font_face(
-        family.as_deref().unwrap_or("sans-serif"),
-        cairo::FontSlant::Normal,
-        cairo::FontWeight::Normal,
-    );
-    cr.set_font_size(TICK_SIZE);
-}
-
 fn stroke_band(cr: &cairo::Context, from: f64, to: f64, y: f64) -> Result<(), cairo::Error> {
     cr.set_line_width(BAND_WIDTH);
     cr.move_to(from, y);
@@ -277,7 +266,7 @@ fn paint_line(
     track: &Track,
     width: f64,
 ) -> Result<(), cairo::Error> {
-    select_tick_font(area, cr);
+    layers::select_font(area, cr, TICK_SIZE);
     cr.set_line_width(2.0);
     cr.move_to(x(0, width), LINE_Y);
     cr.line_to(x(1000, width), LINE_Y);

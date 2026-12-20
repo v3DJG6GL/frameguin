@@ -19,7 +19,7 @@ use frameguin_modelview::ports::{DISPLAY_PORT, PortLine, Socket, port_line, sock
 use gtk4 as gtk;
 use gtk4::cairo;
 
-use crate::report::status::layers;
+use crate::layers;
 
 /// The height of a band, which the buttons beside it may stretch.
 const BAND: i32 = 56;
