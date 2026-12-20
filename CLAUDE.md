@@ -383,11 +383,13 @@ it and the non-obvious constraints.
   so a refused write leaves the window asserting a state the hardware never
   took. Correct it where both hold: the prior value is recoverable without a
   read, and the wrong assertion is one a reader acts on rather than merely
-  looks at. The touchscreen, the restore switch and a USB-C port's switch
-  are the cases that meet them, a switch's prior value being its negation,
-  or for a port what the last reading says — the touchscreen's wrong claim
-  is "touch is off", the restore switch's that a setting will come back
-  after a restart, a port's whether anything plugged into it is powered.
+  looks at. The touchscreen, the restore switch, the fingerprint blink's
+  switch and a USB-C port's switch are the cases that meet them, a
+  switch's prior value being its negation, or for a port what the last
+  reading says — the touchscreen's wrong claim is "touch is off", the
+  restore switch's that a setting will come back after a restart, the
+  blink's that the button will flash for a prompt, a port's whether
+  anything plugged into it is powered.
   The two EC LEDs
   meet the second and not the first — a level the kernel would not hand
   the power LED back for reads as Off, a charging LED the kernel took half
