@@ -1,11 +1,12 @@
 //! The EC's temperature sensors and fans: read, and the fans driven at a
 //! fixed duty or along a curve where the user takes them from the EC.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use frameguin_contract::{
-    DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading, ThermalControl,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, curve_input,
+    DeviceError, DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading,
+    ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, curve_input,
     kelvin_to_celsius,
 };
 
@@ -75,6 +76,7 @@ impl Thermal {
             thresholds,
             fixed: mirrors.value(KEY_FAN_DUTY, Lifetime::HostAwake),
             curve: Mutex::new(None),
+            released: AtomicBool::new(false),
         }));
         Some(Self {
             ec,
@@ -145,6 +147,10 @@ struct Driver {
     /// the fans; the EC drops it on a resume or a reboot.
     fixed: Mirror<u8>,
     curve: Mutex<Option<Following>>,
+    /// Set under the curve's lock by [`Fans::release`], after which every
+    /// setter is refused: a write landing between the release and the
+    /// daemon's exit would be left with nobody to follow or hand it back.
+    released: AtomicBool,
 }
 
 struct Following {
@@ -167,6 +173,19 @@ impl Fans {
             Some(following) => self.0.follow(following),
             None => Ok(()),
         }
+    }
+
+    /// Hands the fans back to the EC where a curve was driving them, for a
+    /// daemon about to stop following it; every setter is refused from
+    /// here on. A fixed duty is left in place, the EC holding it and the
+    /// mirror answering for it.
+    pub fn release(&self) -> DeviceResult<()> {
+        let mut held = self.following();
+        self.0.released.store(true, Ordering::Relaxed);
+        if held.take().is_some() {
+            self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))?;
+        }
+        Ok(())
     }
 
     /// Hands every fan back to the EC for now, keeping the curve: for a
@@ -197,6 +216,11 @@ impl Fans {
     fn set(&self, control: &FanControl) -> DeviceResult<()> {
         let driver = &self.0;
         let mut held = self.following();
+        if driver.released.load(Ordering::Relaxed) {
+            return Err(DeviceError::Failed(
+                "the fans have been handed back for the daemon's exit".into(),
+            ));
+        }
         match control {
             // Always written: the fans may have been taken by something
             // other than this device, which no record here would show.
@@ -693,6 +717,29 @@ mod tests {
         vents.fan_writes();
         thermal.fans().tick().unwrap();
         assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_release_hands_a_curves_fans_back_and_refuses_every_setter_after() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        thermal.fans().release().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+        assert!(ready(thermal.set_fan_control(FanControl::Fixed(30))).is_err());
+        assert!(ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).is_err());
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_release_leaves_a_fixed_duty_alone() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        vents.fan_writes();
+        thermal.fans().release().unwrap();
+        assert_eq!(vents.fan_writes(), []);
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(30)));
     }
 
     #[test]

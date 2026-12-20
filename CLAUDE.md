@@ -324,7 +324,11 @@ it and the non-obvious constraints.
   idle exit, which a followed fan curve holds off: a curve is a policy
   only a running daemon carries out, where every other setting is a value
   the hardware holds. `daemon/src/curve.rs` follows one on a thread of its
-  own. `daemon/src/root.rs` holds the `Daemon` object
+  own and takes the stop signals, which `main` blocks before any thread
+  starts, to hand a curve's fans back to the EC before exiting — a clean
+  stop leaving the fans at a stale duty is avoidable, and a crash is
+  bounded by the next sleep or reboot and by the EC's own thresholds,
+  which act whatever drives the fans. `daemon/src/root.rs` holds the `Daemon` object
   with the root interface and the serving of every device `detect()` found, where the
   fake daemon can serve a machine of its own; `daemon/src/interface/`
   holds those interfaces, and every setter in them authorizes before it

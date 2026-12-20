@@ -17,11 +17,18 @@ use zbus::Connection;
 const IDLE_EXIT: Duration = Duration::from_mins(5);
 
 fn main() -> zbus::Result<()> {
+    let stop_signals = curve::hold_stop_signals()
+        .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
+        .ok();
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();
-    if let Some(fans) = detected.devices.thermal.as_ref().map(Thermal::fans) {
-        curve::follow(fans, last_used.clone())?;
+    let fans = detected.devices.thermal.as_ref().map(Thermal::fans);
+    if let Some(signals) = stop_signals {
+        curve::release_on_stop(signals, fans.clone())?;
+    }
+    if let Some(fans) = &fans {
+        curve::follow(fans.clone(), last_used.clone())?;
     }
     let _conn = zbus::block_on(async move {
         let conn = Connection::system().await?;
@@ -31,6 +38,9 @@ fn main() -> zbus::Result<()> {
     loop {
         std::thread::sleep(Duration::from_mins(1));
         if clock.lock().unwrap().elapsed() > IDLE_EXIT {
+            // A followed curve keeps the clock fresh, so there is nothing to
+            // release unless that has failed.
+            curve::release(fans.as_ref());
             return Ok(());
         }
     }
