@@ -862,19 +862,23 @@ fn help_button() -> gtk::MenuButton {
         percent_label(PERCENT_STEP),
         celsius_label(1),
     );
+    // Pango markup, a setting the app names set in bold.
     let topics = [
         (
             "Mouse",
             "Drag a point to move it. Double-click to add a point, and right-click one to \
-             remove it.",
+             remove it."
+                .into(),
         ),
-        ("Keyboard", keys.as_str()),
+        ("Keyboard", glib::markup_escape_text(&keys)),
         (
             "Following the Curve",
             "The fans follow the hottest of the sensors the firmware's own fan control \
              watches, which the dashed line marks. The last point always stays at full speed. \
              Frameguin's service follows the curve, through a sleep too. After a restart the \
-             fans go back to automatic, unless Restore settings is on in Preferences.",
+             fans go back to automatic, unless <b>Restore settings</b> is on in \
+             <b>Preferences</b>."
+                .into(),
         ),
     ];
     let help = gtk::Box::builder()
@@ -899,7 +903,8 @@ fn help_button() -> gtk::MenuButton {
         );
         topic.append(
             &gtk::Label::builder()
-                .label(body)
+                .label(body.as_str())
+                .use_markup(true)
                 .wrap(true)
                 .max_width_chars(40)
                 .xalign(0.0)

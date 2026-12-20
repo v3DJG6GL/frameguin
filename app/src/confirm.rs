@@ -47,13 +47,14 @@ impl TurnOff {
 
     fn response(self) -> &'static str {
         match self {
-            Self::Fans => "_Use It",
+            Self::Fans => "_Apply Anyway",
             Self::PowerLed | Self::ChargingLed | Self::Port | Self::Deck(_) => "_Turn Off",
         }
     }
 
-    fn warning(self) -> &'static str {
-        match self {
+    /// As Pango markup, a setting the app names set in bold.
+    fn body(self) -> String {
+        let plain = match self {
             Self::PowerLed => "The button no longer shows whether the computer is on or asleep.",
             Self::ChargingLed => {
                 "It also stops showing battery and fault warnings, which appear nowhere else."
@@ -64,11 +65,14 @@ impl TurnOff {
             }
             Self::Deck(load) => force_off_warning(load),
             Self::Fans => {
-                "The processor then heats up faster and may slow itself down to cool. After a \
-                 sleep or a restart the fans go back to automatic, unless Restore settings is \
-                 on in Preferences."
+                return "The processor then heats up faster. It slows itself down to cool, and \
+                        if it still gets too hot, the computer switches itself off.\n\nAfter a \
+                        sleep or a restart the fans go back to automatic, unless <b>Restore \
+                        settings</b> is on in <b>Preferences</b>."
+                    .to_owned();
             }
-        }
+        };
+        glib::markup_escape_text(plain).into()
     }
 }
 
@@ -111,7 +115,8 @@ impl Confirmations {
         if self.hidden(what) {
             return true;
         }
-        let dialog = adw::AlertDialog::new(Some(what.heading()), Some(what.warning()));
+        let dialog = adw::AlertDialog::new(Some(what.heading()), Some(&what.body()));
+        dialog.set_body_use_markup(true);
         dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, what.response())]);
         dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some(CANCEL));
@@ -171,6 +176,8 @@ mod tests {
     use std::path::PathBuf;
     use std::rc::Rc;
 
+    use gtk4::pango;
+
     use super::{Confirmations, TurnOff};
 
     struct Config(PathBuf);
@@ -203,6 +210,19 @@ mod tests {
         assert!(!next.hidden(TurnOff::Port));
         assert!(!next.hidden(TurnOff::Deck(None)));
         assert!(!next.hidden(TurnOff::Fans));
+    }
+
+    #[test]
+    fn every_body_is_markup_pango_reads() {
+        for what in [
+            TurnOff::PowerLed,
+            TurnOff::ChargingLed,
+            TurnOff::Port,
+            TurnOff::Deck(None),
+            TurnOff::Fans,
+        ] {
+            assert!(pango::parse_markup(&what.body(), '\0').is_ok());
+        }
     }
 
     #[test]
