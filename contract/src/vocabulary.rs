@@ -16,6 +16,8 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use zvariant::{Type, Value};
 
+use crate::error::DeviceError;
+
 /// The DMI `sys_vendor` of the hardware this is for.
 pub const VENDOR: &str = "Framework";
 
@@ -573,6 +575,9 @@ pub enum ThermalFeature {
     FanDuty,
     /// Whether the EC is throttling the processor, and on whose account.
     Throttle,
+    /// Setting the fans' duty, fixed or along a curve, in place of the EC's
+    /// own.
+    FanControl,
 }
 
 /// What the EC throttles the processor on account of.
@@ -767,6 +772,208 @@ pub struct Thresholds {
     pub fan_off: Option<u16>,
     /// From this the sensor asks for the fan at full speed.
     pub fan_max: Option<u16>,
+}
+
+/// The fewest points a [`FanCurve`] takes.
+pub const MIN_CURVE_POINTS: usize = 2;
+
+/// The most points a [`FanCurve`] takes.
+pub const MAX_CURVE_POINTS: usize = 8;
+
+/// The hottest a [`CurvePoint`] may sit at, in °C.
+pub const MAX_CURVE_CELSIUS: u8 = 110;
+
+/// The highest duty a fan takes.
+pub const MAX_FAN_PERCENT: u8 = 100;
+
+/// One point of a [`FanCurve`]: the duty the fans run at this temperature.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CurvePoint {
+    pub celsius: u8,
+    pub percent: u8,
+}
+
+/// The duty the fans follow by temperature, interpolated between its points
+/// and held at the first below it and at the last above it.
+#[derive(Serialize, Deserialize, Type, Clone, PartialEq, Eq, Debug)]
+pub struct FanCurve {
+    pub points: Vec<CurvePoint>,
+}
+
+impl FanCurve {
+    /// The duty at `celsius`: interpolated between the two points around
+    /// it, rounded to the nearest percent, and the first or last point's
+    /// own below or above the curve — the points are the whole curve, with
+    /// nothing implied past either end. 0 for a curve with no points, which
+    /// [`FanControl::check`] refuses. One function rather than one per end,
+    /// so what the app draws is what the daemon writes.
+    ///
+    /// Adapted from framework-control's `calculate_duty_from_curve`,
+    /// Copyright (c) 2025 Kemal Ozturk, used under the MIT License.
+    #[must_use]
+    pub fn duty_at(&self, celsius: i32) -> u8 {
+        let Some(first) = self.points.first() else {
+            return 0;
+        };
+        if celsius <= i32::from(first.celsius) {
+            return first.percent;
+        }
+        for pair in self.points.windows(2) {
+            let (low, high) = (pair[0], pair[1]);
+            let (x1, x2) = (i32::from(low.celsius), i32::from(high.celsius));
+            if celsius <= x2 {
+                let (y1, y2) = (i32::from(low.percent), i32::from(high.percent));
+                let span = x2 - x1;
+                let rise = (celsius - x1) * (y2 - y1);
+                let duty = y1 + (2 * rise + span) / (2 * span);
+                return u8::try_from(duty).unwrap_or(high.percent);
+            }
+        }
+        self.points.last().map_or(0, |last| last.percent)
+    }
+}
+
+/// Kelvin at 0 °C, to the EC's whole-kelvin resolution.
+const KELVIN_AT_ZERO_CELSIUS: i32 = 273;
+
+/// A [`Temperature::Kelvin`] reading in whole °C, which is what a
+/// [`CurvePoint`] is placed by.
+#[must_use]
+pub fn kelvin_to_celsius(kelvin: u16) -> i32 {
+    i32::from(kelvin) - KELVIN_AT_ZERO_CELSIUS
+}
+
+/// Who drives every fan: the EC's own curve, one duty, or a curve of the
+/// caller's.
+///
+/// Crosses the bus as its mode, the percent and the points, the last two
+/// zero and empty where the mode carries neither.
+#[derive(Type, Clone, PartialEq, Eq, Debug)]
+#[zvariant(signature = "(sya(yy))")]
+pub enum FanControl {
+    Auto,
+    Fixed(u8),
+    Curve(FanCurve),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum FanMode {
+    Auto,
+    Fixed,
+    Curve,
+}
+
+impl Serialize for FanControl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto => (FanMode::Auto, 0u8, &[][..]),
+            Self::Fixed(percent) => (FanMode::Fixed, *percent, &[][..]),
+            Self::Curve(curve) => (FanMode::Curve, 0, curve.points.as_slice()),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FanControl {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (mode, percent, points) = <(FanMode, u8, Vec<CurvePoint>)>::deserialize(deserializer)?;
+        Ok(match mode {
+            FanMode::Auto => Self::Auto,
+            FanMode::Fixed => Self::Fixed(percent),
+            FanMode::Curve => Self::Curve(FanCurve { points }),
+        })
+    }
+}
+
+impl FanControl {
+    /// Whether the daemon takes this: a percentage is at most
+    /// [`MAX_FAN_PERCENT`], and a curve has [`MIN_CURVE_POINTS`] to
+    /// [`MAX_CURVE_POINTS`] points rising in temperature up to
+    /// [`MAX_CURVE_CELSIUS`], never falling in duty, and ending at
+    /// [`MAX_FAN_PERCENT`] — however a curve is drawn, its hottest end runs
+    /// the fans flat out.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::InvalidArgs`], naming the first rule broken.
+    pub fn check(&self) -> Result<(), DeviceError> {
+        let invalid = |message: &str| Err(DeviceError::InvalidArgs(message.to_owned()));
+        match self {
+            Self::Fixed(percent) if *percent > MAX_FAN_PERCENT => {
+                invalid(&format!("a fan duty is at most {MAX_FAN_PERCENT}%"))
+            }
+            Self::Auto | Self::Fixed(_) => Ok(()),
+            Self::Curve(curve) => {
+                let points = &curve.points;
+                if !(MIN_CURVE_POINTS..=MAX_CURVE_POINTS).contains(&points.len()) {
+                    return invalid(&format!(
+                        "a fan curve has {MIN_CURVE_POINTS} to {MAX_CURVE_POINTS} points"
+                    ));
+                }
+                if points.iter().any(|point| point.percent > MAX_FAN_PERCENT) {
+                    return invalid(&format!("a fan duty is at most {MAX_FAN_PERCENT}%"));
+                }
+                if points.iter().any(|point| point.celsius > MAX_CURVE_CELSIUS) {
+                    return invalid(&format!(
+                        "a fan curve reaches at most {MAX_CURVE_CELSIUS} °C"
+                    ));
+                }
+                if points
+                    .windows(2)
+                    .any(|pair| pair[1].celsius <= pair[0].celsius)
+                {
+                    return invalid("a fan curve's temperatures rise from point to point");
+                }
+                if points
+                    .windows(2)
+                    .any(|pair| pair[1].percent < pair[0].percent)
+                {
+                    return invalid("a fan curve's duty never falls as it gets hotter");
+                }
+                if points.last().map(|point| point.percent) != Some(MAX_FAN_PERCENT) {
+                    return invalid(&format!("a fan curve ends at {MAX_FAN_PERCENT}%"));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The temperature a fan curve is followed by, in kelvin: the hottest
+/// reading among the sensors the EC's own curve listens to — those whose
+/// thresholds hold both a fan-off and a fan-max — and where none does, the
+/// hottest reading of all. None where no sensor that counts is reading.
+///
+/// One function rather than a rule each end restates, so what the app marks
+/// on a curve is what the daemon steers by.
+#[must_use]
+pub fn curve_input(state: &ThermalState, thresholds: &[Thresholds]) -> Option<u16> {
+    curve_sensor(state, thresholds).map(|(_, kelvin)| kelvin)
+}
+
+/// The sensor [`curve_input`] reads, by its index, with its reading in
+/// kelvin.
+#[must_use]
+pub fn curve_sensor(state: &ThermalState, thresholds: &[Thresholds]) -> Option<(u8, u16)> {
+    let listened_to =
+        |thresholds: &&Thresholds| thresholds.fan_off.is_some() && thresholds.fan_max.is_some();
+    let any_listened_to = thresholds.iter().any(|t| listened_to(&t));
+    let drives_fan = |index: u8| {
+        thresholds
+            .iter()
+            .filter(listened_to)
+            .any(|thresholds| thresholds.index == index)
+    };
+    state
+        .sensors
+        .iter()
+        .filter(|reading| !any_listened_to || drives_fan(reading.index))
+        .filter_map(|reading| match reading.temperature {
+            Temperature::Kelvin(kelvin) => Some((reading.index, kelvin)),
+            _ => None,
+        })
+        .max_by_key(|&(_, kelvin)| kelvin)
 }
 
 /// The rate a USB link negotiated, as the kernel's `speed` attribute names
@@ -1715,9 +1922,11 @@ mod tests {
 
     use super::{
         ActiveLatency, ActiveVbus, Attached, CableKind, CableLatency, CableRating,
-        ChargeCurrentLimit, Detail, FirmwareKind, LinkState, NetworkLink, PassiveLatency, Platform,
-        Series, UsbSpeed,
+        ChargeCurrentLimit, CurvePoint, Detail, FanControl, FanCurve, FirmwareKind, LinkState,
+        NetworkLink, PassiveLatency, Platform, SensorReading, Series, Temperature, ThermalState,
+        Thresholds, UsbSpeed, curve_input, curve_sensor, kelvin_to_celsius,
     };
+    use crate::DeviceError;
 
     #[test]
     fn all_lists_every_platform_in_declaration_order() {
@@ -1928,5 +2137,196 @@ mod tests {
         let bytes = to_bytes(ctxt, &attached).unwrap();
         let (back, _): (Vec<Attached>, _) = bytes.deserialize().unwrap();
         assert_eq!(back, attached);
+    }
+
+    fn curve(points: &[(u8, u8)]) -> FanControl {
+        FanControl::Curve(FanCurve {
+            points: points
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        })
+    }
+
+    fn refused(control: &FanControl) -> bool {
+        matches!(control.check(), Err(DeviceError::InvalidArgs(_)))
+    }
+
+    #[test]
+    fn a_duty_is_taken_up_to_100() {
+        assert_eq!(FanControl::Auto.check(), Ok(()));
+        assert_eq!(FanControl::Fixed(0).check(), Ok(()));
+        assert_eq!(FanControl::Fixed(100).check(), Ok(()));
+        assert!(refused(&FanControl::Fixed(101)));
+    }
+
+    #[test]
+    fn a_curve_rising_in_both_is_taken() {
+        assert_eq!(curve(&[(40, 0), (60, 100)]).check(), Ok(()));
+        assert_eq!(curve(&[(40, 30), (60, 30), (110, 100)]).check(), Ok(()));
+        assert_eq!(
+            curve(&[
+                (10, 0),
+                (20, 10),
+                (30, 20),
+                (40, 30),
+                (50, 40),
+                (60, 50),
+                (70, 60),
+                (80, 100)
+            ])
+            .check(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_curve_ending_short_of_full_duty_is_refused() {
+        assert!(refused(&curve(&[(40, 0), (60, 40)])));
+        assert!(refused(&curve(&[(40, 0), (60, 99)])));
+    }
+
+    fn points(pairs: &[(u8, u8)]) -> FanCurve {
+        FanCurve {
+            points: pairs
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_duty_is_interpolated_between_the_points_around_it() {
+        let curve = points(&[(40, 20), (60, 40), (75, 80)]);
+        assert_eq!(curve.duty_at(40), 20);
+        assert_eq!(curve.duty_at(50), 30);
+        assert_eq!(curve.duty_at(60), 40);
+        assert_eq!(curve.duty_at(70), 67);
+        assert_eq!(curve.duty_at(75), 80);
+    }
+
+    #[test]
+    fn past_either_end_the_curve_holds_that_ends_duty() {
+        let curve = points(&[(40, 20), (60, 40), (75, 80)]);
+        assert_eq!(curve.duty_at(-10), 20);
+        assert_eq!(curve.duty_at(0), 20);
+        assert_eq!(curve.duty_at(87), 80);
+        assert_eq!(curve.duty_at(200), 80);
+        assert_eq!(points(&[]).duty_at(50), 0);
+    }
+
+    #[test]
+    fn a_flat_stretch_holds_its_duty() {
+        let curve = points(&[(40, 30), (60, 30), (80, 100)]);
+        assert_eq!(curve.duty_at(50), 30);
+        assert_eq!(curve.duty_at(70), 65);
+    }
+
+    #[test]
+    fn a_reading_is_whole_degrees_past_freezing() {
+        assert_eq!(kelvin_to_celsius(340), 67);
+        assert_eq!(kelvin_to_celsius(273), 0);
+        assert_eq!(kelvin_to_celsius(200), -73);
+    }
+
+    #[test]
+    fn a_curve_of_too_few_or_too_many_points_is_refused() {
+        assert!(refused(&curve(&[])));
+        assert!(refused(&curve(&[(50, 50)])));
+        assert!(refused(&curve(&[
+            (10, 0),
+            (20, 10),
+            (30, 20),
+            (40, 30),
+            (50, 40),
+            (60, 50),
+            (70, 60),
+            (80, 70),
+            (90, 80)
+        ])));
+    }
+
+    #[test]
+    fn a_curve_out_of_range_or_out_of_order_is_refused() {
+        assert!(refused(&curve(&[(40, 0), (60, 101)])));
+        assert!(refused(&curve(&[(40, 0), (111, 100)])));
+        assert!(refused(&curve(&[(60, 0), (40, 100)])));
+        assert!(refused(&curve(&[(40, 0), (40, 100)])));
+        assert!(refused(&curve(&[(40, 50), (60, 40)])));
+    }
+
+    fn reading(index: u8, temperature: Temperature) -> SensorReading {
+        SensorReading { index, temperature }
+    }
+
+    fn thresholds(index: u8, fan_off: Option<u16>, fan_max: Option<u16>) -> Thresholds {
+        Thresholds {
+            index,
+            warn: None,
+            high: None,
+            halt: None,
+            fan_off,
+            fan_max,
+        }
+    }
+
+    fn state() -> ThermalState {
+        ThermalState {
+            sensors: vec![
+                reading(0, Temperature::Kelvin(330)),
+                reading(1, Temperature::Kelvin(350)),
+                reading(2, Temperature::Kelvin(320)),
+                reading(3, Temperature::Unpowered),
+            ],
+            fans: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_curve_follows_the_hottest_sensor_the_ec_listens_to() {
+        let held = [
+            thresholds(0, Some(313), Some(348)),
+            thresholds(1, None, Some(360)),
+            thresholds(2, Some(313), Some(348)),
+        ];
+        assert_eq!(curve_input(&state(), &held), Some(330));
+    }
+
+    #[test]
+    fn a_curve_follows_the_hottest_of_all_where_the_ec_listens_to_none() {
+        assert_eq!(curve_input(&state(), &[]), Some(350));
+        assert_eq!(
+            curve_input(&state(), &[thresholds(0, None, None)]),
+            Some(350)
+        );
+    }
+
+    #[test]
+    fn no_reading_among_the_sensors_listened_to_is_no_input() {
+        let held = [thresholds(3, Some(313), Some(348))];
+        assert_eq!(curve_input(&state(), &held), None);
+    }
+
+    #[test]
+    fn the_die_is_followed_where_its_ramp_sits_above_what_it_reads() {
+        let held = [
+            thresholds(0, Some(313), Some(348)),
+            thresholds(1, Some(313), Some(351)),
+            thresholds(2, Some(313), Some(323)),
+            thresholds(3, Some(313), Some(323)),
+            thresholds(4, Some(376), Some(378)),
+        ];
+        let sakura = ThermalState {
+            sensors: vec![
+                reading(0, Temperature::Kelvin(334)),
+                reading(1, Temperature::Kelvin(346)),
+                reading(2, Temperature::Kelvin(312)),
+                reading(3, Temperature::Kelvin(326)),
+                reading(4, Temperature::Kelvin(371)),
+            ],
+            fans: Vec::new(),
+        };
+        assert_eq!(curve_sensor(&sakura, &held), Some((4, 371)));
+        assert_eq!(curve_input(&sakura, &held).map(kelvin_to_celsius), Some(98));
     }
 }

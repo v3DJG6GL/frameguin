@@ -5,10 +5,10 @@
 
 use frameguin_contract::{
     BatteryAlarm, BatteryCondition, BatteryFeature, BatteryInfo, BatteryState, Board,
-    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, DeckState,
-    ExtenderStage, ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedLevel,
-    Sensor, SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState, Thresholds,
-    VENDOR,
+    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, CurvePoint,
+    DeckState, ExtenderStage, ExtenderState, Fan, FanControl, FanCurve, FanDuty, Identity,
+    PartKind, Platform, PowerLedLevel, Sensor, SensorReading, Temperature, ThermalFeature,
+    ThermalLayout, ThermalState, Thresholds, VENDOR,
 };
 use zvariant::serialized::Context;
 use zvariant::{LE, Type, to_bytes};
@@ -205,12 +205,15 @@ fn the_thermal_shapes_are_the_ones_the_methods_declare() {
     assert_eq!(FanDuty::SIGNATURE, "(yy)");
     assert_eq!(ThermalState::SIGNATURE, "(a(y(sq))a(yq))");
     assert_eq!(Thresholds::SIGNATURE, "(yaqaqaqaqaq)");
+    assert_eq!(CurvePoint::SIGNATURE, "(yy)");
+    assert_eq!(FanControl::SIGNATURE, "(sya(yy))");
 }
 
 #[test]
 fn thermal_feature_names_are_kebab_case() {
     assert_eq!(wire_string(ThermalFeature::Thresholds), "thresholds");
     assert_eq!(wire_string(ThermalFeature::FanDuty), "fan-duty");
+    assert_eq!(wire_string(ThermalFeature::FanControl), "fan-control");
 }
 
 fn round_trip(temperature: Temperature) -> Temperature {
@@ -228,4 +231,38 @@ fn every_temperature_survives_the_bus() {
     ] {
         assert_eq!(round_trip(temperature), temperature);
     }
+}
+
+fn fan_round_trip(control: &FanControl) -> FanControl {
+    let encoded = to_bytes(Context::new_dbus(LE, 0), control).unwrap();
+    encoded.deserialize::<FanControl>().unwrap().0
+}
+
+#[test]
+fn every_fan_control_survives_the_bus() {
+    let curve = FanControl::Curve(FanCurve {
+        points: vec![
+            CurvePoint {
+                celsius: 40,
+                percent: 0,
+            },
+            CurvePoint {
+                celsius: 85,
+                percent: 100,
+            },
+        ],
+    });
+    for control in [FanControl::Auto, FanControl::Fixed(40), curve] {
+        assert_eq!(fan_round_trip(&control), control);
+    }
+}
+
+#[test]
+fn a_fan_control_leads_with_its_mode_by_name() {
+    let encoded = to_bytes(Context::new_dbus(LE, 0), &FanControl::Fixed(40)).unwrap();
+    let (mode, percent, points): (String, u8, Vec<(u8, u8)>) = encoded.deserialize().unwrap().0;
+    assert_eq!((mode.as_str(), percent, points), ("fixed", 40, vec![]));
+    let encoded = to_bytes(Context::new_dbus(LE, 0), &FanControl::Auto).unwrap();
+    let (mode, _, _): (String, u8, Vec<(u8, u8)>) = encoded.deserialize().unwrap().0;
+    assert_eq!(mode, "auto");
 }
