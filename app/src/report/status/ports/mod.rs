@@ -111,7 +111,7 @@ impl PortSwitch {
         switch.update_property(&[gtk::accessible::Property::Label("Enabled")]);
         let note = gtk::Label::builder().wrap(true).max_width_chars(32).build();
         let info = gtk::MenuButton::builder()
-            .icon_name("dialog-information-symbolic")
+            .icon_name("help-about-symbolic")
             .valign(gtk::Align::Center)
             .popover(&gtk::Popover::builder().child(&note).build())
             .visible(false)
