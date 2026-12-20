@@ -14,8 +14,8 @@ use crate::error::DeviceResult;
 use crate::vocabulary::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
-    DeckMode, DeckState, EcLog, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel,
-    PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    DeckMode, DeckState, EcLog, ExtenderState, FanControl, FanDuty, PortSet, PortState,
+    PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
 /// The machine every device is on; fixed for the implementor's run.
@@ -115,7 +115,8 @@ pub trait EcLogControl {
     async fn log(&self) -> DeviceResult<EcLog>;
 }
 
-/// Read-only: the fan follows the EC's own curve.
+/// The sensors and fans, and who drives the fans: the EC's own curve unless
+/// [`ThermalControl::set_fan_control`] took them over.
 pub trait ThermalControl {
     /// What this device offers past its sensors and fans; fixed for the
     /// device's run.
@@ -131,6 +132,17 @@ pub trait ThermalControl {
     async fn fan_duties(&self) -> DeviceResult<Vec<FanDuty>>;
     /// Offered only under [`ThermalFeature::Throttle`]: one host command.
     async fn throttle(&self) -> DeviceResult<Throttle>;
+    /// Offered only under [`ThermalFeature::FanControl`]. The EC cannot be
+    /// asked, so a fixed duty is what was last written, and reads `Auto`
+    /// once the host has slept or rebooted — the EC hands the fans back to
+    /// its own curve on either. A curve is the daemon's own, and runs while
+    /// the daemon does.
+    async fn fan_control(&self) -> DeviceResult<FanControl>;
+    /// Offered only under [`ThermalFeature::FanControl`]: one setting for
+    /// every fan, refused where [`FanControl::check`] refuses it. The EC
+    /// still throttles and shuts down on its own thresholds whatever drives
+    /// the fans.
+    async fn set_fan_control(&self, control: FanControl) -> DeviceResult<()>;
 }
 
 /// What is plugged straight into the machine's USB root ports. Read-only,

@@ -1095,7 +1095,15 @@ pub fn fans(spinning: &[u16]) -> Vec<u16> {
     words
 }
 
-/// An EC answering every thermal read, one of its sensors unpowered.
+/// A write [`Vents`] took for one fan.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FanWrite {
+    Duty(u8, u8),
+    Auto(u8),
+}
+
+/// An EC answering every thermal read, one of its sensors unpowered, and
+/// taking every fan write.
 pub struct Vents {
     pub sensors: Vec<u8>,
     pub fans: Vec<u16>,
@@ -1110,6 +1118,11 @@ pub struct Vents {
     /// How many threshold, fan duty and throttle reads fail before the EC
     /// answers them.
     pub failing_first: Mutex<u8>,
+    /// False for firmware without the per-fan duty and auto commands.
+    pub fan_control: bool,
+    /// Firmware refusing every fan write.
+    pub refusing_fan_writes: bool,
+    pub fan_writes: Mutex<Vec<FanWrite>>,
 }
 
 impl Vents {
@@ -1135,6 +1148,9 @@ impl Default for Vents {
             fan_duty: Some(45),
             throttle: Some((0, 0)),
             failing_first: Mutex::new(0),
+            fan_control: true,
+            refusing_fan_writes: false,
+            fan_writes: Mutex::new(Vec::new()),
         }
     }
 }
@@ -1167,5 +1183,32 @@ impl ThermalEc for Vents {
         self.throttle
             .filter(|_| !self.fails_this_read())
             .ok_or_else(|| DeviceError::Failed("invalid command".into()))
+    }
+
+    fn set_fan_duty(&self, index: u8, percent: u8) -> DeviceResult<()> {
+        self.fan_write(FanWrite::Duty(index, percent))
+    }
+
+    fn set_fan_auto(&self, index: u8) -> DeviceResult<()> {
+        self.fan_write(FanWrite::Auto(index))
+    }
+
+    fn fan_control_offered(&self) -> bool {
+        self.fan_control
+    }
+}
+
+impl Vents {
+    fn fan_write(&self, write: FanWrite) -> DeviceResult<()> {
+        if self.refusing_fan_writes {
+            return Err(DeviceError::Failed("invalid command".into()));
+        }
+        self.fan_writes.lock().unwrap().push(write);
+        Ok(())
+    }
+
+    /// Every fan write taken since the last call.
+    pub fn fan_writes(&self) -> Vec<FanWrite> {
+        std::mem::take(&mut *self.fan_writes.lock().unwrap())
     }
 }

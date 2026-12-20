@@ -23,7 +23,8 @@
 //! over either. `sbs` is the pack's own registers and what their words mean,
 //! `thermal` what the EC's memmap thermal bytes and its threshold command
 //! mean, `ec_log` what its uptime command says of restarts and forced power-offs,
-//! `pd` what the EC's cached PD controller version means,
+//! `fan_curve` the step a tick takes toward a fan curve's duty, `pd` what the
+//! EC's cached PD controller version means,
 //! `pd_controller` what a PD controller reads of a port's cable, contract
 //! and bus and where each board's controllers sit, `bay` what an expansion
 //! bay module's descriptor declares, `ccg3` what an HDMI or
@@ -63,6 +64,7 @@ pub(crate) mod ec_log;
 pub(crate) mod edid;
 pub(crate) mod esrt;
 pub(crate) mod extender;
+pub(crate) mod fan_curve;
 pub(crate) mod gpio;
 pub(crate) mod led;
 pub(crate) mod lifetime;

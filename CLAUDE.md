@@ -286,6 +286,9 @@ it and the non-obvious constraints.
   duty commands mean, apart from `ec.rs` for the same reason —
   `ec_log.rs` what the uptime command says of the EC's restarts and the
   power-offs it forced, apart from `ec.rs` for the same reason —
+  `fan_curve.rs` what duty a curve asks of a fan at a temperature and the
+  step a tick takes toward it, apart from the thermal device so the
+  stepping is testable without an EC or a clock —
   `pd_controller.rs` what a PD controller reads of a port's state, cable,
   contract and bus and where each board's controllers sit, apart from
   `ec.rs` for the same reason — `edid.rs` what a
@@ -401,11 +404,16 @@ it and the non-obvious constraints.
   no cap at all — a lift is always written; the charging LED's `set_enabled`
   the kernel's hold, the ports' `set_enabled` the controller's mask, the
   touchscreen's `set_enabled` the pad — and on the route with no pad,
-  nothing: it skips no write at all. A
+  nothing: it skips no write at all; the thermal device's
+  `set_fan_control` its mirror, and only for a fixed duty, auto being
+  always written since something other than this daemon may have taken
+  the fans. A
   mirror is worth skipping on only where the event that invalidates it is the
-  one its lifetime ends on, which holds for the charge current limit and not
-  here: the panel's mirror catches the boot and the sleep, and a lid opening
-  moves the panel with neither, so within one waking run it is no fresher
+  one its lifetime ends on, which holds for the charge current limit and the
+  fixed duty, the EC handing the fans back on exactly the resume and the
+  reboot `HostAwake` ends on, and not for the touchscreen: the panel's
+  mirror catches the boot and the sleep, and a lid opening moves the panel
+  with neither, so within one waking run it is no fresher
   than the client's own idea. What decides is whether a client can be stale,
   not whether the value is readable.
 - A setter that awaits between reading state and writing it holds its
@@ -511,7 +519,8 @@ the product it was read from.
   can differ by board; `HostAwake` for
   the touch panel — the host's boot together with the time it has spent
   asleep, since the controller is expected to come up reporting from a
-  reboot and from a resume alike. The evidence for `Ec` is the EC's boot
+  reboot and from a resume alike, and for a fixed fan duty, which the EC
+  drops for its own curve on both. The evidence for `Ec` is the EC's boot
   instant, read once when the daemon starts and never again, and the
   hardware is what settles that: an EC restart takes the machine down with
   it, so no run spans one. The host's boot is read once for the same reason;

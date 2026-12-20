@@ -151,6 +151,10 @@ Contributions, bug reports, and reports from other Framework boards are welcome
 — see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for building from source, running
 checks, and codebase docs.
 
-Frameguin is pre-1.0 and licensed under the [MIT License](LICENSE). This is a
+Frameguin is pre-1.0 and licensed under the [MIT License](LICENSE). The fan
+curve's stepping is adapted from
+[framework-control](https://github.com/ozturkkl/framework-control),
+Copyright (c) 2025 Kemal Ozturk, also under the MIT License; its notice is
+in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). This is a
 community project, not affiliated with or endorsed by Framework Computer Inc.
 "Framework" and the gear logo are trademarks of Framework Computer Inc.

@@ -1,30 +1,41 @@
-//! The EC's temperature sensors and fans, read and never set.
+//! The EC's temperature sensors and fans: read, and the fans driven at a
+//! fixed duty or along a curve where the user takes them from the EC.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use frameguin_contract::{
-    DeviceResult, Fan, FanDuty, Sensor, SensorReading, ThermalControl, ThermalFeature,
-    ThermalLayout, ThermalState, Thresholds, Throttle,
+    DeviceResult, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading, ThermalControl,
+    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, curve_input,
+    kelvin_to_celsius,
 };
 
 use crate::ec::{Ec, ThermalEc};
+use crate::fan_curve::CurveStepper;
+use crate::lifetime::Lifetime;
+use crate::mirror::{Mirror, Mirrors};
 use crate::thermal;
+
+const KEY_FAN_DUTY: &str = "fan_duty";
 
 pub struct Thermal {
     ec: Arc<dyn ThermalEc>,
     layout: ThermalLayout,
     features: Vec<ThermalFeature>,
+    fans: Fans,
 }
 
 impl Thermal {
-    pub(crate) fn detect(ec: &Arc<Ec>) -> Option<Self> {
-        Self::new(ec.clone())
+    pub(crate) fn detect(ec: &Arc<Ec>, mirrors: &Mirrors) -> Option<Self> {
+        Self::new(ec.clone(), mirrors)
     }
 
     /// None where the memmap does not answer or reports no sensor and no
     /// fan. The thresholds, the fan duty and the throttle are each probed by
-    /// their getter's own read.
-    pub fn new(ec: Arc<dyn ThermalEc>) -> Option<Self> {
+    /// their getter's own read; the fan control, whose writes have no
+    /// readback, by asking the firmware for both commands. The thresholds
+    /// read here are also what a curve's input is chosen by, a sensor's fan
+    /// range being fixed for the EC's run.
+    pub fn new(ec: Arc<dyn ThermalEc>, mirrors: &Mirrors) -> Option<Self> {
         let (bytes, words) = ec.thermal_memmap().ok()?;
         let sensors: Vec<Sensor> = (0u8..)
             .zip(&bytes)
@@ -42,25 +53,189 @@ impl Thermal {
         if sensors.is_empty() && fans.is_empty() {
             return None;
         }
+        let layout = ThermalLayout { sensors, fans };
+        let thresholds = read_thresholds(ec.as_ref(), &layout).unwrap_or_default();
         let mut features = Vec::new();
-        if !sensors.is_empty()
-            && sensors
-                .iter()
-                .all(|sensor| ec.thresholds(sensor.index).is_ok())
-        {
+        if !thresholds.is_empty() {
             features.push(ThermalFeature::Thresholds);
         }
-        if !fans.is_empty() && fans.iter().all(|index| ec.fan_duty(*index).is_ok()) {
+        if !layout.fans.is_empty() && layout.fans.iter().all(|index| ec.fan_duty(*index).is_ok()) {
             features.push(ThermalFeature::FanDuty);
         }
         if ec.throttle().is_ok() {
             features.push(ThermalFeature::Throttle);
         }
+        // A curve has nothing to steer by without a sensor.
+        if !layout.fans.is_empty() && !layout.sensors.is_empty() && ec.fan_control_offered() {
+            features.push(ThermalFeature::FanControl);
+        }
+        let fans = Fans(Arc::new(Driver {
+            ec: ec.clone(),
+            layout: layout.clone(),
+            thresholds,
+            fixed: mirrors.value(KEY_FAN_DUTY, Lifetime::HostAwake),
+            curve: Mutex::new(None),
+        }));
         Some(Self {
             ec,
-            layout: ThermalLayout { sensors, fans },
+            layout,
             features,
+            fans,
         })
+    }
+
+    /// The handle a curve is followed through, for whoever ticks it.
+    pub fn fans(&self) -> Fans {
+        self.fans.clone()
+    }
+}
+
+/// Every sensor's, and an error where any will not answer.
+fn read_thresholds(ec: &dyn ThermalEc, layout: &ThermalLayout) -> DeviceResult<Vec<Thresholds>> {
+    layout
+        .sensors
+        .iter()
+        .map(|sensor| {
+            ec.thresholds(sensor.index)
+                .map(|raw| thermal::thresholds(sensor.index, raw))
+        })
+        .collect()
+}
+
+/// One pass over the memmap. A slot present at detection that reads as
+/// absent now is left out.
+fn read_state(ec: &dyn ThermalEc, layout: &ThermalLayout) -> DeviceResult<ThermalState> {
+    let (bytes, words) = ec.thermal_memmap()?;
+    let sensors = layout
+        .sensors
+        .iter()
+        .filter_map(|sensor| {
+            let byte = *bytes.get(usize::from(sensor.index))?;
+            Some(SensorReading {
+                index: sensor.index,
+                temperature: thermal::temperature(byte)?,
+            })
+        })
+        .collect();
+    let fans = layout
+        .fans
+        .iter()
+        .filter_map(|index| {
+            let word = *words.get(usize::from(*index))?;
+            Some(Fan {
+                index: *index,
+                rpm: thermal::fan_rpm(word)?,
+            })
+        })
+        .collect();
+    Ok(ThermalState { sensors, fans })
+}
+
+/// Who drives the fans, shared by the device's setter and whoever ticks a
+/// curve, under one lock so a tick cannot land after a setter took the fans
+/// elsewhere.
+#[derive(Clone)]
+pub struct Fans(Arc<Driver>);
+
+struct Driver {
+    ec: Arc<dyn ThermalEc>,
+    layout: ThermalLayout,
+    thresholds: Vec<Thresholds>,
+    /// The duty last written, and nothing while a curve or the EC drives
+    /// the fans; the EC drops it on a resume or a reboot.
+    fixed: Mirror<u8>,
+    curve: Mutex<Option<Following>>,
+}
+
+struct Following {
+    curve: FanCurve,
+    stepper: CurveStepper,
+}
+
+impl Fans {
+    pub fn curve_active(&self) -> bool {
+        self.following().is_some()
+    }
+
+    fn following(&self) -> std::sync::MutexGuard<'_, Option<Following>> {
+        self.0.curve.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn control(&self) -> FanControl {
+        if let Some(following) = self.following().as_ref() {
+            return FanControl::Curve(following.curve.clone());
+        }
+        self.0
+            .fixed
+            .current()
+            .map_or(FanControl::Auto, FanControl::Fixed)
+    }
+
+    /// A write the EC refuses leaves whatever drove the fans driving them.
+    fn set(&self, control: &FanControl) -> DeviceResult<()> {
+        let driver = &self.0;
+        let mut held = self.following();
+        match control {
+            // Always written: the fans may have been taken by something
+            // other than this device, which no record here would show.
+            FanControl::Auto => {
+                driver
+                    .fixed
+                    .clear(|| driver.each_fan(|fan| driver.ec.set_fan_auto(fan)))?;
+                *held = None;
+            }
+            FanControl::Fixed(percent) => {
+                if held.is_none() && driver.fixed.current() == Some(*percent) {
+                    return Ok(());
+                }
+                driver.fixed.record(*percent, || {
+                    driver.each_fan(|fan| driver.ec.set_fan_duty(fan, *percent))
+                })?;
+                *held = None;
+            }
+            FanControl::Curve(curve) => {
+                if let Some(following) = held.as_mut().filter(|held| held.curve == *curve) {
+                    return driver.fixed.clear(|| driver.follow(following));
+                }
+                let mut following = Following {
+                    curve: curve.clone(),
+                    stepper: CurveStepper::default(),
+                };
+                driver.fixed.clear(|| driver.follow(&mut following))?;
+                *held = Some(following);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Driver {
+    fn each_fan(&self, write: impl Fn(u8) -> DeviceResult<()>) -> DeviceResult<()> {
+        self.layout.fans.iter().try_for_each(|fan| write(*fan))
+    }
+
+    fn follow(&self, following: &mut Following) -> DeviceResult<()> {
+        let state = match read_state(self.ec.as_ref(), &self.layout) {
+            Ok(state) => state,
+            Err(e) => {
+                // The duty last written would otherwise hold for as long as
+                // the memmap stays silent.
+                following.stepper.reset();
+                let _ = self.each_fan(|fan| self.ec.set_fan_auto(fan));
+                return Err(e);
+            }
+        };
+        let Some(kelvin) = curve_input(&state, &self.thresholds) else {
+            // With nothing to steer by, the EC's own curve is safer than a
+            // duty held blind.
+            following.stepper.reset();
+            return self.each_fan(|fan| self.ec.set_fan_auto(fan));
+        };
+        let celsius = kelvin_to_celsius(kelvin);
+        let duty = following.stepper.next(celsius, &following.curve);
+        self.each_fan(|fan| self.ec.set_fan_duty(fan, duty))?;
+        following.stepper.note_applied(duty);
+        Ok(())
     }
 }
 
@@ -73,46 +248,12 @@ impl ThermalControl for Thermal {
         Ok(self.layout.clone())
     }
 
-    /// A slot present at detection that reads as absent now is left out.
     async fn state(&self) -> DeviceResult<ThermalState> {
-        let (bytes, words) = self.ec.thermal_memmap()?;
-        let sensors = self
-            .layout
-            .sensors
-            .iter()
-            .filter_map(|sensor| {
-                let byte = *bytes.get(usize::from(sensor.index))?;
-                Some(SensorReading {
-                    index: sensor.index,
-                    temperature: thermal::temperature(byte)?,
-                })
-            })
-            .collect();
-        let fans = self
-            .layout
-            .fans
-            .iter()
-            .filter_map(|index| {
-                let word = *words.get(usize::from(*index))?;
-                Some(Fan {
-                    index: *index,
-                    rpm: thermal::fan_rpm(word)?,
-                })
-            })
-            .collect();
-        Ok(ThermalState { sensors, fans })
+        read_state(self.ec.as_ref(), &self.layout)
     }
 
     async fn thresholds(&self) -> DeviceResult<Vec<Thresholds>> {
-        self.layout
-            .sensors
-            .iter()
-            .map(|sensor| {
-                self.ec
-                    .thresholds(sensor.index)
-                    .map(|raw| thermal::thresholds(sensor.index, raw))
-            })
-            .collect()
+        read_thresholds(self.ec.as_ref(), &self.layout)
     }
 
     async fn fan_duties(&self) -> DeviceResult<Vec<FanDuty>> {
@@ -134,6 +275,15 @@ impl ThermalControl for Thermal {
             forced: thermal::throttle_sources(hard),
         })
     }
+
+    async fn fan_control(&self) -> DeviceResult<FanControl> {
+        Ok(self.fans.control())
+    }
+
+    async fn set_fan_control(&self, control: FanControl) -> DeviceResult<()> {
+        control.check()?;
+        self.fans.set(&control)
+    }
 }
 
 #[cfg(test)]
@@ -141,16 +291,49 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use frameguin_contract::{
-        Fan, FanDuty, Sensor, SensorReading, Temperature, ThermalControl, ThermalFeature,
-        ThermalLayout, Throttle, ThrottleSource,
+        CurvePoint, DeviceError, Fan, FanControl, FanCurve, FanDuty, Sensor, SensorReading,
+        Temperature, ThermalControl, ThermalFeature, ThermalLayout, Throttle, ThrottleSource,
     };
 
-    use super::Thermal;
-    use crate::testing::{Vents, fans, ready};
+    use super::{KEY_FAN_DUTY, Thermal};
+    use crate::mirror::Mirrors;
+    use crate::state::Store;
+    use crate::testing::{FanWrite, HOST_BOOT, HOST_EARLIER, Memory, Vents, fans, mirrors, ready};
+
+    fn holding(store: &Arc<Memory>) -> Mirrors {
+        mirrors(store, None, Some(HOST_BOOT))
+    }
+
+    fn over(vents: Vents) -> (Thermal, Arc<Vents>) {
+        let vents = Arc::new(vents);
+        let thermal = Thermal::new(vents.clone(), &holding(&Arc::new(Memory::default()))).unwrap();
+        (thermal, vents)
+    }
+
+    fn curve(pairs: &[(u8, u8)]) -> FanControl {
+        FanControl::Curve(FanCurve {
+            points: pairs
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        })
+    }
+
+    fn no_store() -> Mirrors {
+        holding(&Arc::new(Memory::default()))
+    }
+
+    fn two_fans() -> Vents {
+        Vents {
+            fans: fans(&[2400, 2600]),
+            ..Vents::default()
+        }
+    }
 
     #[test]
     fn detection_keeps_the_present_sensors_and_fans_with_their_names() {
-        let thermal = Thermal::new(Arc::new(Vents::default())).expect("the memmap answered");
+        let thermal =
+            Thermal::new(Arc::new(Vents::default()), &no_store()).expect("the memmap answered");
         assert_eq!(
             ready(thermal.layout()),
             Ok(ThermalLayout {
@@ -172,14 +355,15 @@ mod tests {
             Ok(vec![
                 ThermalFeature::Thresholds,
                 ThermalFeature::FanDuty,
-                ThermalFeature::Throttle
+                ThermalFeature::Throttle,
+                ThermalFeature::FanControl
             ])
         );
     }
 
     #[test]
     fn a_reading_carries_each_present_sensor_and_fan() {
-        let thermal = Thermal::new(Arc::new(Vents::default())).unwrap();
+        let thermal = Thermal::new(Arc::new(Vents::default()), &no_store()).unwrap();
         let state = ready(thermal.state()).unwrap();
         assert_eq!(
             state.sensors,
@@ -205,7 +389,7 @@ mod tests {
 
     #[test]
     fn thresholds_are_read_for_every_sensor() {
-        let thermal = Thermal::new(Arc::new(Vents::default())).unwrap();
+        let thermal = Thermal::new(Arc::new(Vents::default()), &no_store()).unwrap();
         let thresholds = ready(thermal.thresholds()).unwrap();
         assert_eq!(
             thresholds.iter().map(|t| t.index).collect::<Vec<_>>(),
@@ -220,17 +404,21 @@ mod tests {
             thresholds: None,
             ..Vents::default()
         };
-        let thermal = Thermal::new(Arc::new(vents)).unwrap();
+        let thermal = Thermal::new(Arc::new(vents), &no_store()).unwrap();
         assert_eq!(
             ready(thermal.features()),
-            Ok(vec![ThermalFeature::FanDuty, ThermalFeature::Throttle])
+            Ok(vec![
+                ThermalFeature::FanDuty,
+                ThermalFeature::Throttle,
+                ThermalFeature::FanControl
+            ])
         );
         assert!(ready(thermal.thresholds()).is_err());
     }
 
     #[test]
     fn a_duty_is_read_for_every_fan() {
-        let thermal = Thermal::new(Arc::new(Vents::default())).unwrap();
+        let thermal = Thermal::new(Arc::new(Vents::default()), &no_store()).unwrap();
         assert_eq!(
             ready(thermal.fan_duties()),
             Ok(vec![FanDuty {
@@ -246,10 +434,14 @@ mod tests {
             fan_duty: None,
             ..Vents::default()
         };
-        let thermal = Thermal::new(Arc::new(vents)).unwrap();
+        let thermal = Thermal::new(Arc::new(vents), &no_store()).unwrap();
         assert_eq!(
             ready(thermal.features()),
-            Ok(vec![ThermalFeature::Thresholds, ThermalFeature::Throttle])
+            Ok(vec![
+                ThermalFeature::Thresholds,
+                ThermalFeature::Throttle,
+                ThermalFeature::FanControl
+            ])
         );
         assert!(ready(thermal.fan_duties()).is_err());
     }
@@ -260,7 +452,7 @@ mod tests {
             throttle: Some((0b0000_0001, 0b0001_0010)),
             ..Vents::default()
         };
-        let thermal = Thermal::new(Arc::new(vents)).unwrap();
+        let thermal = Thermal::new(Arc::new(vents), &no_store()).unwrap();
         assert_eq!(
             ready(thermal.throttle()),
             Ok(Throttle {
@@ -279,10 +471,14 @@ mod tests {
             throttle: None,
             ..Vents::default()
         };
-        let thermal = Thermal::new(Arc::new(vents)).unwrap();
+        let thermal = Thermal::new(Arc::new(vents), &no_store()).unwrap();
         assert_eq!(
             ready(thermal.features()),
-            Ok(vec![ThermalFeature::Thresholds, ThermalFeature::FanDuty])
+            Ok(vec![
+                ThermalFeature::Thresholds,
+                ThermalFeature::FanDuty,
+                ThermalFeature::FanControl
+            ])
         );
         assert!(ready(thermal.throttle()).is_err());
     }
@@ -293,8 +489,11 @@ mod tests {
             failing_first: Mutex::new(3),
             ..Vents::default()
         };
-        let thermal = Thermal::new(Arc::new(vents)).unwrap();
-        assert_eq!(ready(thermal.features()), Ok(Vec::new()));
+        let thermal = Thermal::new(Arc::new(vents), &no_store()).unwrap();
+        assert_eq!(
+            ready(thermal.features()),
+            Ok(vec![ThermalFeature::FanControl])
+        );
         assert_eq!(ready(thermal.thresholds()).unwrap()[0].high, Some(361));
         assert_eq!(ready(thermal.fan_duties()).unwrap()[0].percent, 45);
         assert_eq!(ready(thermal.throttle()), Ok(Throttle::default()));
@@ -306,7 +505,7 @@ mod tests {
             refusing: true,
             ..Vents::default()
         };
-        assert!(Thermal::new(Arc::new(vents)).is_none());
+        assert!(Thermal::new(Arc::new(vents), &no_store()).is_none());
     }
 
     #[test]
@@ -316,6 +515,132 @@ mod tests {
             fans: fans(&[]),
             ..Vents::default()
         };
-        assert!(Thermal::new(Arc::new(vents)).is_none());
+        assert!(Thermal::new(Arc::new(vents), &no_store()).is_none());
+    }
+
+    #[test]
+    fn firmware_without_the_fan_commands_offers_no_fan_control() {
+        let (thermal, _) = over(Vents {
+            fan_control: false,
+            ..Vents::default()
+        });
+        assert!(
+            !ready(thermal.features())
+                .unwrap()
+                .contains(&ThermalFeature::FanControl)
+        );
+    }
+
+    #[test]
+    fn a_machine_with_no_fan_offers_no_fan_control() {
+        let (thermal, _) = over(Vents {
+            fans: fans(&[]),
+            ..Vents::default()
+        });
+        assert!(
+            !ready(thermal.features())
+                .unwrap()
+                .contains(&ThermalFeature::FanControl)
+        );
+    }
+
+    #[test]
+    fn the_ecs_own_curve_is_what_a_fresh_device_reports() {
+        let (thermal, _) = over(Vents::default());
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn a_fixed_duty_is_written_to_every_fan_and_reported() {
+        let (thermal, vents) = over(two_fans());
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        assert_eq!(
+            vents.fan_writes(),
+            [FanWrite::Duty(0, 60), FanWrite::Duty(1, 60)]
+        );
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(60)));
+    }
+
+    #[test]
+    fn a_fixed_duty_already_in_place_is_not_written_again() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        vents.fan_writes();
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn auto_is_written_to_every_fan_even_with_nothing_recorded() {
+        let (thermal, vents) = over(two_fans());
+        ready(thermal.set_fan_control(FanControl::Auto)).unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        ready(thermal.set_fan_control(FanControl::Auto)).unwrap();
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn a_fixed_duty_from_before_a_sleep_or_a_reboot_reads_as_auto() {
+        let store = Arc::new(Memory::default());
+        store.set(KEY_FAN_DUTY, Some("60".into()));
+        store.set(
+            &crate::mirror::evidence_key(KEY_FAN_DUTY),
+            Some(format!("{HOST_EARLIER}:0")),
+        );
+        let thermal = Thermal::new(Arc::new(Vents::default()), &holding(&store)).unwrap();
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn a_bad_argument_is_refused_before_anything_is_written() {
+        let (thermal, vents) = over(Vents::default());
+        assert!(matches!(
+            ready(thermal.set_fan_control(FanControl::Fixed(101))),
+            Err(DeviceError::InvalidArgs(_))
+        ));
+        assert!(matches!(
+            ready(thermal.set_fan_control(curve(&[(60, 0), (40, 100)]))),
+            Err(DeviceError::InvalidArgs(_))
+        ));
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_refused_write_leaves_what_drove_the_fans_in_place() {
+        let (thermal, _) = over(Vents {
+            refusing_fan_writes: true,
+            ..Vents::default()
+        });
+        assert!(ready(thermal.set_fan_control(FanControl::Fixed(60))).is_err());
+        assert!(ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).is_err());
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+        assert!(!thermal.fans().curve_active());
+    }
+
+    #[test]
+    fn a_curve_is_followed_at_once_by_the_sensors_the_ec_listens_to() {
+        let (thermal, vents) = over(two_fans());
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(thermal.set_fan_control(control.clone())).unwrap();
+        assert_eq!(
+            vents.fan_writes(),
+            [FanWrite::Duty(0, 68), FanWrite::Duty(1, 68)]
+        );
+        assert_eq!(ready(thermal.fan_control()), Ok(control));
+        assert!(thermal.fans().curve_active());
+    }
+
+    #[test]
+    fn a_machine_with_fans_and_no_sensor_offers_no_fan_control() {
+        let (thermal, _) = over(Vents {
+            sensors: vec![0xff; 4],
+            ..Vents::default()
+        });
+        assert!(
+            !ready(thermal.features())
+                .unwrap()
+                .contains(&ThermalFeature::FanControl)
+        );
     }
 }

@@ -6,8 +6,8 @@ use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChargingLedControl, ChargingLedFeature,
     ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState,
-    DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage, ExtenderState, Fan, FanDuty,
-    NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
+    DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage, ExtenderState, Fan, FanControl,
+    FanDuty, NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
     PrivacyState, PrivacySwitchesControl, Sensor, SensorReading, Temperature, ThermalControl,
     ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, ThrottleSource,
     TouchpadControl, TouchscreenControl, UsbControl,
@@ -97,6 +97,8 @@ pub(crate) struct Machine {
     pub(crate) flow: Cell<ChargeFlow>,
     pub(crate) thresholds: Cell<bool>,
     pub(crate) fan_duty: Cell<bool>,
+    pub(crate) fan_control_offered: Cell<bool>,
+    pub(crate) fan_control: RefCell<FanControl>,
     pub(crate) limit: Cell<u8>,
     pub(crate) cap: Cell<ChargeCurrentLimit>,
     pub(crate) haptic_intensity: Cell<u8>,
@@ -128,6 +130,8 @@ impl Default for Machine {
             flow: Cell::new(block().state.flow),
             thresholds: Cell::new(true),
             fan_duty: Cell::new(true),
+            fan_control_offered: Cell::new(true),
+            fan_control: RefCell::new(FanControl::Auto),
             limit: Cell::new(NO_CHARGE_LIMIT),
             cap: Cell::new(ChargeCurrentLimit::NoLimit),
             haptic_intensity: Cell::new(50),
@@ -388,6 +392,9 @@ impl ThermalControl for Machine {
             features.push(ThermalFeature::FanDuty);
         }
         features.push(ThermalFeature::Throttle);
+        if self.fan_control_offered.get() {
+            features.push(ThermalFeature::FanControl);
+        }
         self.thermal.read(features)
     }
 
@@ -437,6 +444,16 @@ impl ThermalControl for Machine {
             requested: vec![ThrottleSource::Temperature],
             forced: Vec::new(),
         })
+    }
+
+    async fn fan_control(&self) -> DeviceResult<FanControl> {
+        self.thermal.read(self.fan_control.borrow().clone())
+    }
+
+    async fn set_fan_control(&self, control: FanControl) -> DeviceResult<()> {
+        self.thermal.write()?;
+        *self.fan_control.borrow_mut() = control;
+        Ok(())
     }
 }
 

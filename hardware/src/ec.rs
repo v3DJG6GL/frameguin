@@ -116,7 +116,8 @@ pub trait EcLogEc: Send + Sync {
 }
 
 /// What the thermal device needs of the EC: the memmap's thermal bytes, a
-/// sensor's name, its thresholds, a fan's duty, and the throttle status.
+/// sensor's name, its thresholds, a fan's duty and the two writes that move
+/// it, and the throttle status.
 pub trait ThermalEc: Send + Sync {
     /// The memmap's sensor bytes in the EC's sensor order — the second range
     /// appended where the memmap's thermal version carries it — and its fan
@@ -128,6 +129,14 @@ pub trait ThermalEc: Send + Sync {
     fn fan_duty(&self, index: u8) -> DeviceResult<u8>;
     /// The soft byte, then the hard one, of `EC_CMD_GET_AP_THROTTLE_STATUS`.
     fn throttle(&self) -> DeviceResult<(u8, u8)>;
+    /// Takes the fan out of the EC's own curve until it is handed back, or
+    /// until the host resumes, reboots or shuts down.
+    fn set_fan_duty(&self, index: u8, percent: u8) -> DeviceResult<()>;
+    /// Hands the fan back to the EC's own curve.
+    fn set_fan_auto(&self, index: u8) -> DeviceResult<()>;
+    /// Whether the firmware takes both writes per fan, there being no
+    /// readback of either to probe them by.
+    fn fan_control_offered(&self) -> bool;
 }
 
 /// The enables of the two indicators behind the charging LED's one id, left
@@ -571,6 +580,23 @@ impl ThermalEc for Ec {
     fn throttle(&self) -> DeviceResult<(u8, u8)> {
         let status = self.ec().get_ap_throttle_status().map_err(device_error)?;
         Ok((status.soft_ap_throttle, status.hard_ap_throttle))
+    }
+
+    fn set_fan_duty(&self, index: u8, percent: u8) -> DeviceResult<()> {
+        self.ec()
+            .fan_set_duty(Some(u32::from(index)), u32::from(percent))
+            .map_err(device_error)
+    }
+
+    fn set_fan_auto(&self, index: u8) -> DeviceResult<()> {
+        self.ec().autofanctrl(Some(index)).map_err(device_error)
+    }
+
+    /// Version 1 of each is the one that names a fan; version 2 of the auto
+    /// command, which alone can be read back, is on too few boards to lean
+    /// on.
+    fn fan_control_offered(&self) -> bool {
+        self.offers(EcCommands::PwmSetFanDuty, 1) && self.offers(EcCommands::AutoFanCtrl, 1)
     }
 }
 

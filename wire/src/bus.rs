@@ -6,10 +6,10 @@ use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
     ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult,
-    EcLog, EcLogControl, ExtenderState, FanDuty, PortSet, PortState, PortsControl, PowerLedControl,
-    PowerLedLevel, PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature,
-    ThermalLayout, ThermalState, Thresholds, Throttle, TouchpadControl, TouchscreenControl,
-    UsbControl,
+    EcLog, EcLogControl, ExtenderState, FanControl, FanDuty, PortSet, PortState, PortsControl,
+    PowerLedControl, PowerLedLevel, PrivacyState, PrivacySwitchesControl, ThermalControl,
+    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, TouchpadControl,
+    TouchscreenControl, UsbControl,
 };
 
 use crate::{FrameguinProxy, Proxies, from_bus_error, proxy};
@@ -202,6 +202,14 @@ impl ThermalControl for Bus {
 
     async fn throttle(&self) -> DeviceResult<Throttle> {
         call(self.devices.thermal.get_throttle()).await
+    }
+
+    async fn fan_control(&self) -> DeviceResult<FanControl> {
+        call(self.devices.thermal.get_fan_control()).await
+    }
+
+    async fn set_fan_control(&self, control: FanControl) -> DeviceResult<()> {
+        call(self.devices.thermal.set_fan_control(control)).await
     }
 }
 

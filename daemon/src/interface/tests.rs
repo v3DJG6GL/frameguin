@@ -8,9 +8,9 @@ use std::time::Duration;
 use async_io::Async;
 use frameguin_contract::{
     BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
-    ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
-    PortPartner, PowerLedLevel, PowerOffCause, ResetReason, Temperature, ThermalFeature, Throttle,
-    VENDOR,
+    ChassisFeature, ClickForce, CurvePoint, DeckMode, DeckState, DeviceError, FanControl, FanCurve,
+    OffRefusal, Platform, PortMask, PortPartner, PowerLedLevel, PowerOffCause, ResetReason,
+    Temperature, ThermalFeature, Throttle, VENDOR,
 };
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
@@ -28,9 +28,9 @@ use frameguin_hardware::mirror::Mirrors;
 use frameguin_hardware::part::Identity;
 use frameguin_hardware::restore::Restore;
 use frameguin_hardware::testing::{
-    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, Gauge, Haptic, Hub, LedEc, Leds, Memory,
-    ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents, battery_identity,
-    block, cap, display_identity, mirrors, product, touchpad_identity,
+    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, FanWrite, Gauge, HOST_BOOT, Haptic, Hub,
+    LedEc, Leds, Memory, ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents,
+    battery_identity, block, cap, display_identity, mirrors, product, touchpad_identity,
 };
 use frameguin_wire::{FrameguinProxy, Proxies, from_bus_error, proxy};
 use futures_lite::future::{block_on, or};
@@ -46,6 +46,7 @@ struct Machine {
     charger: Arc<EcCharger>,
     led: Arc<LedEc>,
     haptic: Arc<Haptic>,
+    vents: Arc<Vents>,
 }
 
 impl Machine {
@@ -55,11 +56,12 @@ impl Machine {
             charger: Arc::new(EcCharger::default()),
             led: Arc::new(LedEc::default()),
             haptic: Arc::new(Haptic::default()),
+            vents: Arc::new(Vents::default()),
         }
     }
 
     fn mirrors(&self) -> Mirrors {
-        mirrors(&self.store, Some(EC_BOOT), None)
+        mirrors(&self.store, Some(EC_BOOT), Some(HOST_BOOT))
     }
 
     fn post_resends_its_own(&self) {
@@ -100,7 +102,7 @@ impl Machine {
             ),
             chassis: Chassis::new(Arc::new(Cover::default())),
             privacy_switches: PrivacySwitches::new(Arc::new(Sliders::default())),
-            thermal: Thermal::new(Arc::new(Vents::default())),
+            thermal: Thermal::new(self.vents.clone(), mirrors),
             usb: Usb::new(Arc::new(Hub::default())),
             ec_log: EcLogDevice::new(Arc::new(Uptime::default())),
         }
@@ -221,6 +223,36 @@ fn serve_restoring(authorized: bool, devices: Devices, restore: Restore) -> Peer
     Peer { proxies, client }
 }
 
+fn curve() -> FanControl {
+    FanControl::Curve(FanCurve {
+        points: vec![
+            CurvePoint {
+                celsius: 40,
+                percent: 0,
+            },
+            CurvePoint {
+                celsius: 80,
+                percent: 100,
+            },
+        ],
+    })
+}
+
+fn backwards_curve() -> FanControl {
+    FanControl::Curve(FanCurve {
+        points: vec![
+            CurvePoint {
+                celsius: 80,
+                percent: 0,
+            },
+            CurvePoint {
+                celsius: 40,
+                percent: 100,
+            },
+        ],
+    })
+}
+
 fn denied<T>(reply: zbus::Result<T>) -> bool {
     reply.is_err_and(|e| matches!(from_bus_error(e), DeviceError::AccessDenied(_)))
 }
@@ -314,7 +346,8 @@ fn every_getter_answers_through_its_proxy() {
             [
                 ThermalFeature::Thresholds,
                 ThermalFeature::FanDuty,
-                ThermalFeature::Throttle
+                ThermalFeature::Throttle,
+                ThermalFeature::FanControl
             ]
         );
         let state = p.thermal.get_state().await.unwrap();
@@ -697,4 +730,72 @@ fn a_device_detection_did_not_find_is_not_on_the_bus() {
         assert!(p.usb.get_attached().await.is_ok());
         assert!(p.ec_log.get_log().await.is_ok());
     });
+}
+
+#[test]
+fn every_fan_control_crosses_the_bus_and_back() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), FanControl::Auto);
+        p.thermal
+            .set_fan_control(FanControl::Fixed(60))
+            .await
+            .unwrap();
+        assert_eq!(
+            p.thermal.get_fan_control().await.unwrap(),
+            FanControl::Fixed(60)
+        );
+        p.thermal.set_fan_control(curve()).await.unwrap();
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), curve());
+        p.thermal.set_fan_control(FanControl::Auto).await.unwrap();
+        assert_eq!(p.thermal.get_fan_control().await.unwrap(), FanControl::Auto);
+    });
+    assert_eq!(
+        machine.vents.fan_writes(),
+        [
+            FanWrite::Duty(0, 60),
+            FanWrite::Duty(0, 68),
+            FanWrite::Auto(0)
+        ]
+    );
+}
+
+#[test]
+fn a_fan_control_refused_by_polkit_leaves_the_fans_untouched() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        p.thermal
+            .set_fan_control(FanControl::Fixed(60))
+            .await
+            .unwrap();
+    });
+    machine.vents.fan_writes();
+    machine.serve(false).run(|p| async move {
+        assert!(denied(p.thermal.set_fan_control(curve()).await));
+        assert!(denied(p.thermal.set_fan_control(FanControl::Auto).await));
+        assert!(denied(
+            p.thermal.set_fan_control(FanControl::Fixed(60)).await
+        ));
+        assert!(denied(
+            p.thermal.set_fan_control(FanControl::Fixed(101)).await
+        ));
+        assert!(denied(p.thermal.set_fan_control(backwards_curve()).await));
+        assert_eq!(
+            p.thermal.get_fan_control().await.unwrap(),
+            FanControl::Fixed(60)
+        );
+    });
+    assert_eq!(machine.vents.fan_writes(), []);
+}
+
+#[test]
+fn a_bad_fan_control_is_refused_once_authorized() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        assert!(invalid(
+            p.thermal.set_fan_control(FanControl::Fixed(101)).await
+        ));
+        assert!(invalid(p.thermal.set_fan_control(backwards_curve()).await));
+    });
+    assert_eq!(machine.vents.fan_writes(), []);
 }
