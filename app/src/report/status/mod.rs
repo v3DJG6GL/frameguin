@@ -51,16 +51,18 @@ pub(crate) enum Target {
     /// The port powering the machine, or the first port where none is —
     /// settled against the reading the window holds when it is opened.
     Charger,
+    Temperatures,
 }
 
 impl Target {
     /// A target missing here is read back as no target at all.
-    const ALL: [Self; 2] = [Self::Battery, Self::Charger];
+    const ALL: [Self; 3] = [Self::Battery, Self::Charger, Self::Temperatures];
 
     fn name(self) -> &'static str {
         match self {
             Self::Battery => "battery",
             Self::Charger => "charger",
+            Self::Temperatures => "temperatures",
         }
     }
 }

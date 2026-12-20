@@ -99,7 +99,8 @@ impl Ui {
             .set_subtitle(part::mainboard_name(controls.board.platform()));
         self.battery
             .gate(controls.battery.as_ref(), controls.ports.as_ref());
-        self.fans.gate(controls.thermal.as_ref());
+        self.fans
+            .gate(controls.thermal.as_ref(), controls.board.platform());
         self.power_led.gate(controls.power_led.as_ref());
         self.charging_led.gate(controls.charging_led.as_ref());
         self.touchpad.gate(controls.touchpad.as_ref());
@@ -442,7 +443,7 @@ pub(crate) fn build_window(
     let stack = adw::ViewStack::new();
     let widgets_for = |group| match group {
         TabGroup::Battery => vec![battery.state.clone(), battery.limits.clone()],
-        TabGroup::Fans => vec![fans.widget.clone()],
+        TabGroup::Fans => vec![fans.state.clone(), fans.widget.clone()],
         TabGroup::PowerLed => vec![power_led.widget.clone()],
         TabGroup::ChargingLed => vec![charging_led.widget.clone()],
         TabGroup::Touchpad => vec![touchpad.widget.clone()],

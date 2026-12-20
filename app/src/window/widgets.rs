@@ -15,6 +15,25 @@ use super::Ui;
 use crate::mapped::Once;
 use crate::synced::{combo_position, combo_selection};
 
+/// Named as an action rather than wired to a handler, so offering the report
+/// needs no bus connection.
+pub(super) fn report_row(
+    title: &str,
+    action: &str,
+    target: &gtk::glib::Variant,
+) -> (adw::ActionRow, gtk::Label) {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .activatable(true)
+        .action_name(format!("app.{action}"))
+        .build();
+    row.set_action_target_value(Some(target));
+    let value = gtk::Label::new(None);
+    row.add_suffix(&value);
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    (row, value)
+}
+
 /// GTK carries adjustment values as f64. The cast alone saturates at 255, so
 /// the clamp is what holds the result inside the range the daemon accepts;
 /// each control's own floor is enforced by its adjustment.

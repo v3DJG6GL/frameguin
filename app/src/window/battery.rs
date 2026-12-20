@@ -37,30 +37,12 @@ use crate::report::status::{self, Target};
 use crate::synced::{combo_selection, connect_combo, string_list};
 use crate::tray::TrayValues;
 use crate::window::widgets::{
-    SliderWrites, build_scale, connect_slider_writes, reveal_under, scale_percent, select_row,
+    SliderWrites, build_scale, connect_slider_writes, report_row, reveal_under, scale_percent,
+    select_row,
 };
 use crate::window::{Sink, Ui};
 
 pub(crate) type Battery = battery::Battery<Bus>;
-
-/// Named as an action rather than wired to a handler, so offering the report
-/// needs no bus connection.
-fn report_row(
-    title: &str,
-    action: &str,
-    target: &gtk::glib::Variant,
-) -> (adw::ActionRow, gtk::Label) {
-    let row = adw::ActionRow::builder()
-        .title(title)
-        .activatable(true)
-        .action_name(format!("app.{action}"))
-        .build();
-    row.set_action_target_value(Some(target));
-    let value = gtk::Label::new(None);
-    row.add_suffix(&value);
-    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    (row, value)
-}
 
 pub(crate) struct Group {
     pub(crate) state: adw::PreferencesGroup,

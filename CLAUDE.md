@@ -242,7 +242,11 @@ it and the non-obvious constraints.
   window holds what can be set, Hardware what the hardware is — fixed for the
   daemon's run and read once — and Readings what the hardware is doing now,
   read only while it is on screen. A new reading is a page in Readings
-  rather than a window of its own or a row in the main window. A control
+  rather than a window of its own or a row in the main window. The
+  exception is the state a tab's settings act on — the charging state over
+  the charging limits, the cooling state over the fans — which heads that
+  tab in rows opening Readings on the page that says it all, since a
+  setting judged without it is set blind. A control
   rarely needed is the exception to the first: it sits on its part's page in
   Readings, beside what it acts on, so the main window holds only what is
   set often enough to earn a place — a USB-C port's switch and the input

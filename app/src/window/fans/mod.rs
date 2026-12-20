@@ -1,5 +1,7 @@
-//! The Fans group: a combo over who drives the fans, the slider its Fixed
-//! row reveals, and the curve editor its Custom row reveals.
+//! The Fans tab's groups: the cooling state — the temperature the fans are
+//! steered by and each fan's speed, read in every mode — and the Fans group,
+//! a combo over who drives the fans, the slider its Fixed row reveals, and
+//! the curve editor its Custom row reveals.
 
 mod chart;
 mod editor;
@@ -8,19 +10,27 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use frameguin_contract::{FanControl, FanCurve, ThermalFeature, Thresholds};
+use frameguin_contract::{
+    FanControl, FanCurve, Platform, Sensor, ThermalFeature, ThermalState, Thresholds, curve_sensor,
+    kelvin_to_celsius,
+};
 use frameguin_model::control::thermal;
+use frameguin_model::reading::{Reading, Request};
 use frameguin_modelview::fan::{CUSTOM_ROW, FIXED_ROW, FanPick, FanRows, unkept_label};
 use frameguin_modelview::rows::Custom;
+use frameguin_modelview::thermal::{NOT_PRESENT, celsius_label, fan_label, fan_name, sensor_name};
 use frameguin_wire::Bus;
 use gtk4 as gtk;
 use gtk4::glib;
 
 use self::editor::CurveEditor;
+use crate::reading::show_while_mapped;
+use crate::report::status::{self, Target};
 use crate::synced::{combo_position, connect_button, connect_combo, string_list};
 use crate::tray::TrayValues;
 use crate::window::widgets::{
-    SliderWrites, build_scale, connect_slider_writes, reveal_under, scale_percent, select_row,
+    SliderWrites, build_scale, connect_slider_writes, report_row, reveal_under, scale_percent,
+    select_row,
 };
 use crate::window::{Sink, Ui};
 
@@ -37,7 +47,99 @@ const FIRST_CURVE_ROW: usize = 2;
 /// they are read, which leaves the temperature unshown.
 pub(super) type Listened = Rc<RefCell<Option<Vec<Thresholds>>>>;
 
+/// The temperature a curve follows and each fan's speed, shown whoever drives
+/// the fans, each row opening the Readings window on every sensor.
+struct Cooling {
+    group: adw::PreferencesGroup,
+    temperature_row: adw::ActionRow,
+    temperature: gtk::Label,
+    /// One row per fan the board has, made at gating, when the layout is
+    /// known.
+    fans: RefCell<Vec<(u8, adw::ActionRow, gtk::Label)>>,
+    sensors: RefCell<Vec<Sensor>>,
+}
+
+impl Cooling {
+    fn build() -> Self {
+        let group = adw::PreferencesGroup::builder()
+            .title("Cooling State")
+            .build();
+        let target = status::target(Some(Target::Temperatures));
+        let (temperature_row, temperature) = report_row("Temperature", status::ACTION, &target);
+        group.add(&temperature_row);
+        Self {
+            group,
+            temperature_row,
+            temperature,
+            fans: RefCell::default(),
+            sensors: RefCell::default(),
+        }
+    }
+
+    fn gate(&self, control: Option<&Rc<Thermal>>, platform: Platform) {
+        for (_, row, _) in self.fans.take() {
+            self.group.remove(&row);
+        }
+        let Some(control) = control else {
+            return;
+        };
+        let layout = control.layout();
+        self.sensors.replace(layout.sensors.clone());
+        let target = status::target(Some(Target::Temperatures));
+        let rows = layout
+            .fans
+            .iter()
+            .map(|&index| {
+                let name = fan_name(platform, index, layout.fans.len());
+                let (row, value) = report_row(&name, status::ACTION, &target);
+                self.group.add(&row);
+                (index, row, value)
+            })
+            .collect();
+        self.fans.replace(rows);
+    }
+
+    fn show(&self, reading: &Reading, thresholds: Option<&[Thresholds]>) {
+        let Some(state) = &reading.thermal else {
+            return;
+        };
+        if let Some(thresholds) = thresholds {
+            self.show_temperature(state, thresholds);
+        }
+        let duties = reading.fan_duties.as_deref().unwrap_or_default();
+        for (index, _, value) in &*self.fans.borrow() {
+            let label = state
+                .fans
+                .iter()
+                .find(|fan| fan.index == *index)
+                .map_or(NOT_PRESENT.to_owned(), |fan| fan_label(fan, duties));
+            value.set_label(&label);
+        }
+    }
+
+    /// Names the sensor as well as its reading: the hottest is often the
+    /// processor die, which reads well above the sensors around it.
+    fn show_temperature(&self, state: &ThermalState, thresholds: &[Thresholds]) {
+        let Some((index, kelvin)) = curve_sensor(state, thresholds) else {
+            self.temperature.set_label(NOT_PRESENT);
+            self.temperature_row.set_subtitle("");
+            return;
+        };
+        self.temperature
+            .set_label(&celsius_label(kelvin_to_celsius(kelvin)));
+        let sensors = self.sensors.borrow();
+        let name = sensors
+            .iter()
+            .find(|sensor| sensor.index == index)
+            .map_or_else(String::new, sensor_name);
+        self.temperature_row.set_subtitle(&name);
+    }
+}
+
 pub(crate) struct Group {
+    /// Above [`Group::widget`], as the charging state sits above its limits.
+    pub(crate) state: adw::PreferencesGroup,
+    cooling: Cooling,
     pub(crate) widget: adw::PreferencesGroup,
     combo: adw::ComboRow,
     /// Where a declined pick puts the combo back: its position after the
@@ -81,7 +183,10 @@ impl Group {
         widget.add(&editor.row);
         reveal_under(&combo, &editor.row, CUSTOM_ROW);
 
+        let cooling = Cooling::build();
         Self {
+            state: cooling.group.clone(),
+            cooling,
             widget,
             combo,
             shown: Cell::new(gtk::INVALID_LIST_POSITION),
@@ -94,10 +199,13 @@ impl Group {
         }
     }
 
-    /// Shows the group where the fans can be set, and hides it otherwise.
-    pub(crate) fn gate(&self, control: Option<&Rc<Thermal>>) {
-        let offered = control.is_some_and(|c| c.has(ThermalFeature::FanControl));
-        self.widget.set_visible(offered);
+    /// Shows both groups where the fans can be set, and hides them
+    /// otherwise: a tab of readings alone would belong in Readings.
+    pub(crate) fn gate(&self, control: Option<&Rc<Thermal>>, platform: Platform) {
+        let control = control.filter(|c| c.has(ThermalFeature::FanControl));
+        self.widget.set_visible(control.is_some());
+        self.state.set_visible(control.is_some());
+        self.cooling.gate(control, platform);
     }
 
     /// Fills the group from a read, and puts what the tray should be told
@@ -115,13 +223,22 @@ impl Group {
         }
     }
 
-    /// Subscribes the curve's temperature marker to the reading.
+    /// Subscribes the cooling state and the curve's temperature marker to
+    /// the reading.
     pub(crate) fn watch(&self, ui: &Rc<Ui>) {
+        let row_ui = ui.clone();
+        let request = Request::THERMAL.with(Request::FAN_DUTY);
+        show_while_mapped(&ui.feed, &self.state, request, move |reading| {
+            let group = &row_ui.fans;
+            group
+                .cooling
+                .show(reading, group.listened.borrow().as_deref());
+        });
         self.editor.watch(&ui.feed);
     }
 
     pub(crate) fn has_fed_rows(&self) -> bool {
-        self.widget.is_visible()
+        self.state.is_visible()
     }
 
     /// Moves the widgets onto the setting without their handlers writing it
