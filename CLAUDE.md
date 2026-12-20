@@ -390,14 +390,23 @@ it and the non-obvious constraints.
   write lands, and while a draft the fans do not follow is pending — the
   user's, by choosing Custom or editing — it holds the combo on Custom
   against any reading, the marker still moving, so a refused curve leaves
-  the draft, Custom and Apply rather than losing the edit to the re-read.
+  the draft, Custom and Apply rather than losing the edit to the re-read,
+  and a declined question on a fixed 0 % returns the combo to Custom
+  while a draft is pending.
   Everything else here would have to capture a value before the
   write or re-read after it, for a stale row that outlives nothing worse
   than the next reload.
-- Turning off what the user may miss — an LED, a USB-C port or the input
-  deck — asks first, in a dialog saying what goes with it: an LED takes
-  its warnings along, a port stays off through a restart and looks broken,
-  the deck on a Laptop 16 takes the keyboard that would undo it. Only the
+- Turning off what the user may miss — an LED, a USB-C port, the input
+  deck or the fans — asks first, in a dialog saying what goes with it: an
+  LED takes its warnings along, a port stays off through a restart and
+  looks broken, the deck on a Laptop 16 takes the keyboard that would undo
+  it, and a fixed duty of 0 % stops the fans. Only that duty asks: where a
+  low one stops turning a fan differs by board, temperature and fan, so no
+  threshold holds, and a curve's 0 % stretch is how it keeps the fans off,
+  so a curve and the tray never ask. The speed slider is held at the speed
+  in force while that question is open and moved to 0 only on its yes,
+  since a slider sitting at 0 behind the dialog reads as a stop already
+  written. Only the
   turning off asks, so nothing stands between the user and putting it
   back. `confirm.rs` holds the dialog and which of the questions the user
   has hidden, one record per control, since hiding the LED's says nothing

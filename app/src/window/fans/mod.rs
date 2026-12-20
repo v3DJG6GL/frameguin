@@ -24,6 +24,7 @@ use gtk4 as gtk;
 use gtk4::glib;
 
 use self::editor::CurveEditor;
+use crate::confirm::TurnOff;
 use crate::reading::show_while_mapped;
 use crate::report::status::{self, Target};
 use crate::synced::{combo_position, connect_button, connect_combo, string_list};
@@ -151,6 +152,9 @@ pub(crate) struct Group {
     /// from when the combo comes from a row with no curve of its own.
     custom: RefCell<Option<FanCurve>>,
     listened: Listened,
+    /// The speed in force, which the slider holds while a stop is asked
+    /// about, so it never shows a stop nothing was written for.
+    speed: Cell<f64>,
     /// What becomes of the setting in force after a sleep or a restart, and
     /// whether the restore switch is known to be off, which is when the
     /// group says so.
@@ -194,6 +198,7 @@ impl Group {
             editor,
             custom: RefCell::default(),
             listened,
+            speed: Cell::new(FIRST_SPEED),
             unkept: Cell::default(),
             restore_off: Cell::default(),
         }
@@ -257,6 +262,7 @@ impl Group {
         self.describe_unkept();
         ui.guard.sync_unasked(&self.combo, || {
             if let FanControl::Fixed(percent) = setting {
+                self.speed.set(f64::from(*percent));
                 self.scale.set_value(f64::from(*percent));
             }
             self.scale.set_sensitive(true);
@@ -312,6 +318,15 @@ impl Group {
         self.custom.replace(Some(curve));
     }
 
+    /// Shown from a read where a question was declined, the write it would
+    /// have made never sent. Silent on a read that fails, the next reload
+    /// asking again.
+    async fn reload(&self, ui: &Ui, control: &Thermal) {
+        if let Ok(setting) = control.fan_control().await {
+            self.show(ui, &setting, Custom::Rederive);
+        }
+    }
+
     pub(crate) fn connect(&self, ui: &Rc<Ui>, control: &Rc<Thermal>) {
         Self::follow_restore(ui);
         // Only reachable while the combo sits on Fixed.
@@ -321,8 +336,18 @@ impl Group {
             &self.scale,
             scale_percent,
             |ui, control, percent| async move {
-                let fixed = FanControl::Fixed(percent);
-                apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
+                let group = &ui.fans;
+                if percent == 0 {
+                    ui.guard.sync(|| group.scale.set_value(group.speed.get()));
+                }
+                // Asked about the combo, which is what a reload is held off.
+                if may_set_speed(&ui, &group.combo, percent).await {
+                    ui.guard.sync(|| group.scale.set_value(f64::from(percent)));
+                    let fixed = FanControl::Fixed(percent);
+                    apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
+                } else {
+                    ui.fans.reload(&ui, &control).await;
+                }
             },
             SliderWrites::OnRelease,
         );
@@ -340,8 +365,20 @@ impl Group {
                         apply_fan_control(Sink::Window(&ui), &control, setting, Custom::Keep).await;
                     }
                     FanPick::Fixed => {
-                        let fixed = FanControl::Fixed(scale_percent(group.scale.value()));
-                        apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
+                        let percent = scale_percent(group.scale.value());
+                        if may_set_speed(&ui, &group.combo, percent).await {
+                            let fixed = FanControl::Fixed(percent);
+                            apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep)
+                                .await;
+                        } else {
+                            let back = if group.editor.pending() {
+                                custom_position()
+                            } else {
+                                group.shown.get()
+                            };
+                            ui.guard.sync(|| group.combo.set_selected(back));
+                            group.reload(&ui, &control).await;
+                        }
                     }
                     // Nothing is written until the draft is applied.
                     FanPick::Custom => {
@@ -425,9 +462,17 @@ fn describe(combo: &adw::ComboRow) {
     combo.set_subtitle(&description);
 }
 
+/// Whether to go on with a fixed speed: a stop asks first. A curve's 0 %
+/// points never do, a curve that stops the fans while it is cool being what
+/// the presets are.
+async fn may_set_speed(ui: &Ui, widget: &impl IsA<gtk::Widget>, percent: u8) -> bool {
+    percent > 0 || ui.may_turn_off(widget, TurnOff::Fans).await
+}
+
 /// The one write for the fans. The window's combo, slider and Apply and the
 /// tray's presets all come here, so none of them can drift from the others on
-/// what it reports or what it tells the tray.
+/// what it reports or what it tells the tray. The question before a stop is
+/// the window's to ask before calling, the tray offering no fixed speed.
 ///
 /// Shown from a read after every write, taken or refused: a fixed speed reads
 /// back as the firmware's own once the host has slept, and a refused write

@@ -21,6 +21,7 @@ pub(crate) enum TurnOff {
     ChargingLed,
     Port,
     Deck(Option<DeckLoad>),
+    Fans,
 }
 
 impl TurnOff {
@@ -30,6 +31,7 @@ impl TurnOff {
             Self::ChargingLed => "charging-led",
             Self::Port => "port",
             Self::Deck(_) => "deck",
+            Self::Fans => "fans",
         }
     }
 
@@ -39,6 +41,14 @@ impl TurnOff {
             Self::ChargingLed => "Turn the Charging LED Off?",
             Self::Port => "Turn This Port Off?",
             Self::Deck(_) => "Turn the Input Deck Off?",
+            Self::Fans => "Stop the Fans?",
+        }
+    }
+
+    fn response(self) -> &'static str {
+        match self {
+            Self::Fans => "_Use It",
+            Self::PowerLed | Self::ChargingLed | Self::Port | Self::Deck(_) => "_Turn Off",
         }
     }
 
@@ -53,6 +63,11 @@ impl TurnOff {
                  a restart, until you turn it back on here."
             }
             Self::Deck(load) => force_off_warning(load),
+            Self::Fans => {
+                "The processor then heats up faster and may slow itself down to cool. After a \
+                 sleep or a restart the fans go back to automatic, unless Restore settings is \
+                 on in Preferences."
+            }
         }
     }
 }
@@ -97,7 +112,7 @@ impl Confirmations {
             return true;
         }
         let dialog = adw::AlertDialog::new(Some(what.heading()), Some(what.warning()));
-        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, "_Turn Off")]);
+        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, what.response())]);
         dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some(CANCEL));
         dialog.set_close_response(CANCEL);
@@ -187,6 +202,7 @@ mod tests {
         assert!(!next.hidden(TurnOff::PowerLed));
         assert!(!next.hidden(TurnOff::Port));
         assert!(!next.hidden(TurnOff::Deck(None)));
+        assert!(!next.hidden(TurnOff::Fans));
     }
 
     #[test]
