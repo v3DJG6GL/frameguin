@@ -97,7 +97,8 @@ installed and upgraded together — so renaming, dropping or regrouping a
 method is a free change.
 
 What the daemon adds over the device is the idle clock and the polkit check
-every setter makes before anything else. The argument check and the skip of
+every setter makes before anything else, and for the fans the thread a
+curve is followed on. The argument check and the skip of
 a write already in place are the device's, inside its setter, so a caller
 that came straight to it gets the same answers.
 
@@ -203,6 +204,14 @@ the offer. A device whose detection fails transiently is off the bus until
 the daemon's next start. The rule's stronger case is kept: a *feature* — the
 power LED's custom levels, the pack's condition — is offer-only, and no
 method refuses a call on the strength of one.
+
+One column reaches further into the daemon than its interface. A fan
+curve is a policy rather than a value the EC holds, so it runs only while
+the daemon does: `daemon/src/curve.rs` ticks the thermal device's `Fans`
+on a thread of its own, stamping the idle clock while a curve is followed
+so the daemon does not exit from under it. What a tick writes is
+`hardware/src/fan_curve.rs`'s, the curve and the step toward it apart from
+the device so the stepping is tested without an EC or a clock.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,

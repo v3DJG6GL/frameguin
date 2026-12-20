@@ -3,13 +3,15 @@
 //! Owns io.github.valeronm.Frameguin on the system bus and reaches the
 //! machine through `frameguin_hardware`. Setters require the polkit
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
-//! minutes; D-Bus activation restarts it on demand.
+//! minutes, which a followed fan curve holds off; D-Bus activation
+//! restarts it on demand.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use frameguin_daemon::root;
+use frameguin_daemon::{curve, root};
 use frameguin_hardware::device;
+use frameguin_hardware::device::thermal::Thermal;
 use zbus::Connection;
 
 const IDLE_EXIT: Duration = Duration::from_mins(5);
@@ -18,6 +20,9 @@ fn main() -> zbus::Result<()> {
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();
+    if let Some(fans) = detected.devices.thermal.as_ref().map(Thermal::fans) {
+        curve::follow(fans, last_used.clone())?;
+    }
     let _conn = zbus::block_on(async move {
         let conn = Connection::system().await?;
         root::serve(&conn, last_used, detected).await?;

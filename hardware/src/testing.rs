@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -1105,10 +1106,12 @@ pub enum FanWrite {
 /// An EC answering every thermal read, one of its sensors unpowered, and
 /// taking every fan write.
 pub struct Vents {
-    pub sensors: Vec<u8>,
+    /// The memmap's sensor bytes, which a test can move between reads.
+    pub sensors: Mutex<Vec<u8>>,
     pub fans: Vec<u16>,
-    /// Firmware whose memmap does not answer.
-    pub refusing: bool,
+    /// Firmware whose memmap does not answer, which a test can switch
+    /// between reads.
+    pub refusing: AtomicBool,
     /// None for firmware without the threshold read.
     pub thresholds: Option<RawThresholds>,
     /// None for firmware without the fan duty read.
@@ -1137,9 +1140,9 @@ impl Vents {
 impl Default for Vents {
     fn default() -> Self {
         Self {
-            sensors: vec![140, 0xff, 0xfd, 0xff],
+            sensors: Mutex::new(vec![140, 0xff, 0xfd, 0xff]),
             fans: fans(&[2400]),
-            refusing: false,
+            refusing: AtomicBool::new(false),
             thresholds: Some(RawThresholds {
                 host: [0, 361, 371],
                 fan_off: 313,
@@ -1157,10 +1160,10 @@ impl Default for Vents {
 
 impl ThermalEc for Vents {
     fn thermal_memmap(&self) -> DeviceResult<(Vec<u8>, Vec<u16>)> {
-        if self.refusing {
+        if self.refusing.load(Ordering::Relaxed) {
             return Err(DeviceError::Failed("no memmap".into()));
         }
-        Ok((self.sensors.clone(), self.fans.clone()))
+        Ok((self.sensors.lock().unwrap().clone(), self.fans.clone()))
     }
 
     fn sensor_name(&self, index: u8) -> DeviceResult<String> {

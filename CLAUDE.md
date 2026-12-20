@@ -321,8 +321,11 @@ it and the non-obvious constraints.
   carries it, which is the role traits and what `testing` spells in its
   own. `ec.rs` is every EC call, its lock discipline stated in its own
   module doc. `daemon/src/main.rs` keeps the
-  idle exit, and `daemon/src/root.rs` the `Daemon` object with the root
-  interface and the serving of every device `detect()` found, where the
+  idle exit, which a followed fan curve holds off: a curve is a policy
+  only a running daemon carries out, where every other setting is a value
+  the hardware holds. `daemon/src/curve.rs` follows one on a thread of its
+  own. `daemon/src/root.rs` holds the `Daemon` object
+  with the root interface and the serving of every device `detect()` found, where the
   fake daemon can serve a machine of its own; `daemon/src/interface/`
   holds those interfaces, and every setter in them authorizes before it
   does anything else — before its argument is checked or the value in

@@ -157,6 +157,28 @@ impl Fans {
         self.following().is_some()
     }
 
+    /// One step along the curve, where one is followed. Every fan is
+    /// written every tick, the write being a state assertion: it is what
+    /// takes the fans back after the EC handed them to its own curve on a
+    /// resume.
+    pub fn tick(&self) -> DeviceResult<()> {
+        let mut held = self.following();
+        match held.as_mut() {
+            Some(following) => self.0.follow(following),
+            None => Ok(()),
+        }
+    }
+
+    /// Hands every fan back to the EC for now, keeping the curve: for a
+    /// tick that failed in a way nothing here could report.
+    pub fn hand_back(&self) -> DeviceResult<()> {
+        let mut held = self.following();
+        if let Some(following) = held.as_mut() {
+            following.stepper.reset();
+        }
+        self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))
+    }
+
     fn following(&self) -> std::sync::MutexGuard<'_, Option<Following>> {
         self.0.curve.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -288,6 +310,7 @@ impl ThermalControl for Thermal {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     use frameguin_contract::{
@@ -502,7 +525,7 @@ mod tests {
     #[test]
     fn a_memmap_that_does_not_answer_is_no_device() {
         let vents = Vents {
-            refusing: true,
+            refusing: AtomicBool::new(true),
             ..Vents::default()
         };
         assert!(Thermal::new(Arc::new(vents), &no_store()).is_none());
@@ -511,7 +534,7 @@ mod tests {
     #[test]
     fn a_memmap_reporting_nothing_present_is_no_device() {
         let vents = Vents {
-            sensors: vec![0xff; 16],
+            sensors: Mutex::new(vec![0xff; 16]),
             fans: fans(&[]),
             ..Vents::default()
         };
@@ -632,9 +655,76 @@ mod tests {
     }
 
     #[test]
+    fn every_tick_writes_the_duty_again_and_steps_toward_a_new_one() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+        vents.sensors.lock().unwrap()[0] = 150;
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 78)]);
+    }
+
+    #[test]
+    fn with_no_reading_to_steer_by_the_fans_go_back_to_the_ec() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        vents.sensors.lock().unwrap()[0] = 0xfe;
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(thermal.fans().curve_active());
+    }
+
+    #[test]
+    fn a_duty_or_auto_stops_the_curve() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        assert!(!thermal.fans().curve_active());
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(30)));
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        assert_eq!(
+            ready(thermal.fan_control()),
+            Ok(curve(&[(40, 0), (80, 100)]))
+        );
+        ready(thermal.set_fan_control(FanControl::Auto)).unwrap();
+        vents.fan_writes();
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_memmap_gone_silent_hands_a_curves_fans_back() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        vents.refusing.store(true, Ordering::Relaxed);
+        assert!(thermal.fans().tick().is_err());
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        vents.refusing.store(false, Ordering::Relaxed);
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
+    fn a_hand_back_keeps_the_curve_and_takes_its_duty_at_once_after() {
+        let (thermal, vents) = over(Vents::default());
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(thermal.set_fan_control(control.clone())).unwrap();
+        vents.fan_writes();
+        thermal.fans().hand_back().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        assert_eq!(ready(thermal.fan_control()), Ok(control));
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
     fn a_machine_with_fans_and_no_sensor_offers_no_fan_control() {
         let (thermal, _) = over(Vents {
-            sensors: vec![0xff; 4],
+            sensors: Mutex::new(vec![0xff; 4]),
             ..Vents::default()
         });
         assert!(
