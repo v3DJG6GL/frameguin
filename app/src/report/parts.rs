@@ -205,8 +205,9 @@ fn link_button(url: &'static str) -> gtk::Button {
         .icon_name("adw-external-link-symbolic")
         .tooltip_text("Framework Marketplace")
         .valign(gtk::Align::Center)
-        .css_classes(["flat"])
         .build();
+    // Added rather than set, which would drop the `image-button` the icon gave it.
+    button.add_css_class("flat");
     button.connect_clicked(move |_| {
         let _ = gio::AppInfo::launch_default_for_uri(url, gio::AppLaunchContext::NONE);
     });
