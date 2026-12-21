@@ -75,12 +75,14 @@ function place(window) {
 // screen's edge has ended.
 function watch(window) {
     let maximized = window.maximizeMode;
+    let kept = frameguin.spot !== null;
     let from = null;
     window.maximizedAboutToChange.connect((mode) => {
         maximized = mode;
     });
+    // A resize moves the corner of a window that has a spot, but gives it none.
     window.interactiveMoveResizeStarted.connect(() => {
-        from = { x: window.x, y: window.y };
+        from = window.move || kept ? { x: window.x, y: window.y } : null;
     });
     window.interactiveMoveResizeFinished.connect(() => {
         const moved = from && (window.x !== from.x || window.y !== from.y);
@@ -88,6 +90,7 @@ function watch(window) {
             const screen = window.output;
             report("Moved", screen.name, monitor(screen),
                 window.x - screen.geometry.x, window.y - screen.geometry.y);
+            kept = true;
         }
     });
 }

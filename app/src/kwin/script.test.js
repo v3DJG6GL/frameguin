@@ -21,7 +21,8 @@ function signal() {
 
 function opened(properties) {
     const window = {
-        pid: 7, caption: "Frameguin", normalWindow: true, moveable: true, maximizeMode: 0, tile: null,
+        pid: 7, caption: "Frameguin", normalWindow: true, moveable: true, move: true, maximizeMode: 0,
+        tile: null,
         output: laptop, x: 595, y: 230, width: 410, height: 500,
         maximizedAboutToChange: signal(),
         interactiveMoveResizeStarted: signal(),
@@ -120,6 +121,34 @@ test("a finished drag is reported from its output's corner", () => {
     add(window);
     drag(window, { x: 1700, y: -100.5, output: desk });
     assert.deepEqual(reports, [["Ready"], ["Moved", "DP-3", "Desk", "100", "99.5"]]);
+});
+
+const FROM_THE_LEFT_EDGE = { x: 500, width: 505 };
+
+test("a resize gives a window no spot", () => {
+    const window = opened({ move: false });
+    const { reports, add } = kwin({});
+    add(window);
+    drag(window, FROM_THE_LEFT_EDGE);
+    assert.deepEqual(reports, [["Ready"]]);
+});
+
+test("a resize moves the spot a window has", () => {
+    const window = opened({ move: false });
+    const { reports, add } = kwin({ spot: at(100, 50) });
+    add(window);
+    drag(window, FROM_THE_LEFT_EDGE);
+    assert.deepEqual(reports[1], ["Moved", "eDP-1", "Panel", "500", "50"]);
+});
+
+test("a resize after the first drag moves the spot the drag gave", () => {
+    const window = opened({});
+    const { reports, add } = kwin({});
+    add(window);
+    drag(window, { x: 600 });
+    window.move = false;
+    drag(window, FROM_THE_LEFT_EDGE);
+    assert.deepEqual(reports[2], ["Moved", "eDP-1", "Panel", "500", "230"]);
 });
 
 test("a window already open is watched and left in place", () => {

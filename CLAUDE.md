@@ -428,9 +428,11 @@ it and the non-obvious constraints.
   the app comes in its text, a reply over the bus arriving a frame late,
   and what needs the panels and monitors of that moment, holding the window
   in the free area, is decided inside it. It knows the window by the app's
-  pid and the title, which the other windows do not share, and acts on a
+  pid and the title, which the other windows do not share, and records a
   user's drag alone: a tile, a maximized window and a position KWin chose
-  are not recorded. With nothing recorded, a click on the tray icon opens
+  are not recorded, and a resize from an edge that moves the corner updates
+  a position but never makes the first one, which would end the opening
+  beside the icon for a window nobody moved. With nothing recorded, a click on the tray icon opens
   the window beside the pointer; the coordinates the click carries are not
   used, Plasma scaling them for Xwayland by default. Any client on the
   session bus can call the interface the script reports to, so it does
