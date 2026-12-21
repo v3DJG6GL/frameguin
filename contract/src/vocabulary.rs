@@ -2232,7 +2232,7 @@ mod tests {
     #[test]
     fn a_curve_of_too_few_or_too_many_points_is_refused() {
         assert!(refused(&curve(&[])));
-        assert!(refused(&curve(&[(50, 50)])));
+        assert!(refused(&curve(&[(50, 100)])));
         assert!(refused(&curve(&[
             (10, 0),
             (20, 10),
@@ -2242,7 +2242,7 @@ mod tests {
             (60, 50),
             (70, 60),
             (80, 70),
-            (90, 80)
+            (90, 100)
         ])));
     }
 
@@ -2252,7 +2252,7 @@ mod tests {
         assert!(refused(&curve(&[(40, 0), (111, 100)])));
         assert!(refused(&curve(&[(60, 0), (40, 100)])));
         assert!(refused(&curve(&[(40, 0), (40, 100)])));
-        assert!(refused(&curve(&[(40, 50), (60, 40)])));
+        assert!(refused(&curve(&[(40, 50), (60, 40), (80, 100)])));
     }
 
     fn reading(index: u8, temperature: Temperature) -> SensorReading {
