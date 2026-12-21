@@ -17,7 +17,7 @@ enum Standing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Answer {
+pub(crate) enum Answer {
     Hide,
     /// Maps a hidden window and raises one on screen, leaving it in place.
     Present,
@@ -63,19 +63,28 @@ fn usable<'a>(
     token.filter(|token| can_raise(token.as_str(), on_wayland))
 }
 
-pub(crate) fn icon_clicked(window: &gtk::Window, token: Option<&ActivationToken>) {
-    let token = usable(window, token);
-    carry_out(
-        window,
-        on_icon_click(standing(window), token.is_some()),
-        token,
-    );
+pub(crate) fn answer_icon(window: &gtk::Window, token: Option<&ActivationToken>) -> Answer {
+    on_icon_click(standing(window), usable(window, token).is_some())
 }
 
 /// For a click naming a window rather than the icon, which never hides it.
+pub(crate) fn answer_open(window: &gtk::Window, token: Option<&ActivationToken>) -> Answer {
+    on_open(standing(window), usable(window, token).is_some())
+}
+
+/// Whether carrying out the answer maps the window, rather than hiding it or
+/// raising it on screen.
+pub(crate) fn will_map(window: &gtk::Window, answer: Answer) -> bool {
+    maps(standing(window), answer)
+}
+
+fn maps(standing: Standing, answer: Answer) -> bool {
+    standing == Standing::Hidden || answer == Answer::Remap
+}
+
+/// For a window that nothing is awaited for between the click and its answer.
 pub(crate) fn open(window: &gtk::Window, token: Option<&ActivationToken>) {
-    let token = usable(window, token);
-    carry_out(window, on_open(standing(window), token.is_some()), token);
+    carry_out(window, answer_open(window, token), token);
 }
 
 fn standing(window: &gtk::Window) -> Standing {
@@ -88,7 +97,7 @@ fn standing(window: &gtk::Window) -> Standing {
     }
 }
 
-fn carry_out(window: &gtk::Window, answer: Answer, token: Option<&ActivationToken>) {
+pub(crate) fn carry_out(window: &gtk::Window, answer: Answer, token: Option<&ActivationToken>) {
     if answer == Answer::Hide {
         window.set_visible(false);
         return;
@@ -97,7 +106,7 @@ fn carry_out(window: &gtk::Window, answer: Answer, token: Option<&ActivationToke
         window.set_visible(false);
     }
     window.unminimize();
-    if let Some(token) = token {
+    if let Some(token) = usable(window, token) {
         window.set_startup_id(token.as_str());
     }
     window.present();
@@ -131,6 +140,15 @@ mod tests {
         assert_eq!(on_open(Standing::Behind, true), Answer::Present);
         assert_eq!(on_open(Standing::Hidden, false), Answer::Present);
         assert_eq!(on_open(Standing::Active, false), Answer::Present);
+    }
+
+    #[test]
+    fn only_a_hidden_or_remapped_window_is_mapped() {
+        assert!(maps(Standing::Hidden, Answer::Present));
+        assert!(maps(Standing::Behind, Answer::Remap));
+        assert!(!maps(Standing::Behind, Answer::Present));
+        assert!(!maps(Standing::Active, Answer::Hide));
+        assert!(!maps(Standing::Active, Answer::Present));
     }
 
     #[test]

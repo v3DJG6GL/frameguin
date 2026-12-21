@@ -418,9 +418,12 @@ it and the non-obvious constraints.
   management protocol made for this; once GTK offers it to apps, `kwin.rs`,
   its directory, `Keeper` in `main.rs` and the script's CI step go. Until
   then: the script is loaded for every opening before the window is mapped,
-  so a path that maps the main window goes through `window_to_open`, which
-  nothing checks. The wait is bounded, and a KWin that refuses or stays
-  silent costs the position and never the window. The script places the
+  so a path that maps the main window goes through `prepare_place`, which
+  nothing checks, and one that only raises it leaves the script alone. The
+  answer to a click is decided before the wait and carried out after it,
+  the window being able to gain the focus in between. The wait is bounded,
+  and a KWin that refuses or stays silent costs the position and never the
+  window. The script places the
   window as KWin adds it, which is before its first frame. What it needs of
   the app comes in its text, a reply over the bus arriving a frame late,
   and what needs the panels and monitors of that moment, holding the window

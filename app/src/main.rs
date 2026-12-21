@@ -30,6 +30,7 @@ use crate::confirm::Confirmations;
 use crate::daemon::Daemon;
 use crate::failure::Notifier;
 use crate::kwin::Keeper;
+use crate::raise::Answer;
 use crate::reading::Feed;
 use crate::report::status::{self, Target};
 use crate::tray::{TrayEvent, TrayIcon, refresh_tray};
@@ -81,15 +82,13 @@ impl AppState {
         .clone()
     }
 
-    /// The main window, ready to be shown or raised. One in use is not about to
-    /// be mapped, so there is nothing to wait for.
-    async fn window_to_open(&self, app: &adw::Application, from_icon: bool) -> gtk4::Window {
-        let window = self.window_for(app).0;
+    /// Has the main window's place ready before `answer` is carried out. Only
+    /// an opening that maps the window waits for `KWin`.
+    async fn prepare_place(&self, window: &gtk4::Window, answer: Answer, from_icon: bool) {
         let keeper = self.keeper.borrow().clone();
-        if let Some(keeper) = keeper.filter(|_| !window.is_active()) {
+        if let Some(keeper) = keeper.filter(|_| raise::will_map(window, answer)) {
             keeper.prepare(from_icon).await;
         }
-        window.upcast()
     }
 
     fn shown_ui(&self) -> Option<Rc<Ui>> {
@@ -141,12 +140,18 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // for a click that needs it, never for Show or Quit.
             match event {
                 TrayEvent::IconClicked(token) => {
-                    let window = state.window_to_open(&app, true).await;
-                    raise::icon_clicked(&window, token.as_ref());
+                    let window = state.window_for(&app).0.upcast();
+                    // Before the wait, during which the window may gain the
+                    // focus.
+                    let answer = raise::answer_icon(&window, token.as_ref());
+                    state.prepare_place(&window, answer, true).await;
+                    raise::carry_out(&window, answer, token.as_ref());
                 }
                 TrayEvent::Show(token) => {
-                    let window = state.window_to_open(&app, false).await;
-                    raise::open(&window, token.as_ref());
+                    let window = state.window_for(&app).0.upcast();
+                    let answer = raise::answer_open(&window, token.as_ref());
+                    state.prepare_place(&window, answer, false).await;
+                    raise::carry_out(&window, answer, token.as_ref());
                 }
                 // Tray presets call the shared write rather than writing by
                 // moving the widget: a widget already showing the requested
@@ -265,9 +270,12 @@ fn main() -> glib::ExitCode {
             window.present();
             return;
         }
-        let (app, state) = (app.clone(), activate_state.clone());
+        let state = activate_state.clone();
         glib::spawn_future_local(async move {
-            state.window_to_open(&app, false).await.present();
+            state
+                .prepare_place(window.upcast_ref(), Answer::Present, false)
+                .await;
+            window.present();
         });
     });
     app.connect_shutdown(move |_| {
