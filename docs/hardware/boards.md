@@ -40,7 +40,7 @@ Ryzen AI Max 400 too, by inference.
 | [Power LED percentage, ultra-low](led.md#power-led-levels) | Tested | -- | -- | Expected | Expected | Expected | Expected | Expected | -- | -- |
 | [Power LED auto](led.md#power-led-levels) | Tested | -- | -- | Expected | -- | -- | Expected | Expected | -- | -- |
 | [Power LED off](led.md#power-led-off) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
-| [Power LED fingerprint blink](led.md#power-led-blink) | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
+| [Power LED fingerprint blink](led.md#power-led-blink) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
 | [Charging LED off](led.md#which-leds) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- | -- |
 | [Charging LED side](led.md#charging-led-sides) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- | -- |
 | [Touchscreen off](touchscreen.md) | Tested | -- | -- | -- | Expected | Expected | -- | -- | -- | -- |
@@ -52,8 +52,7 @@ Ryzen AI Max 400 too, by inference.
   controls follow the pad rather than the mainboard.
 - The fingerprint blink is offered where the power LED's off is and the
   reader is found on the USB bus, which on `sunflower` and `dahlia` holds
-  only for the power button boards that carry one. Its cells stay Expected
-  until a blink is observed.
+  only for the power button boards that carry one.
 - Fan control on `sakura` is observed for a fixed duty alone, in
   [one run](thermal.md#setting-the-fans); its cell stays Expected until a
   curve and the hand-back before a sleep are observed too.
