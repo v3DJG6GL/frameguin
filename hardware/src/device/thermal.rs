@@ -361,8 +361,14 @@ impl Fans {
 }
 
 impl Driver {
+    /// Every fan is written whatever another refused, and the first refusal
+    /// is returned.
     fn each_fan(&self, write: impl Fn(u8) -> DeviceResult<()>) -> DeviceResult<()> {
-        self.layout.fans.iter().try_for_each(|fan| write(*fan))
+        self.layout
+            .fans
+            .iter()
+            .map(|fan| write(*fan))
+            .fold(Ok(()), Result::and)
     }
 
     fn follow(&self, following: &mut Following) -> DeviceResult<()> {
@@ -991,6 +997,18 @@ mod tests {
         thermal.fans().suspend().unwrap();
         assert_eq!(vents.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
         assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn a_fan_refusing_the_hand_back_keeps_no_other_from_it() {
+        let (thermal, vents) = over(two_fans());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        *vents.refuses.lock().unwrap() = |write| *write == FanWrite::Auto(0);
+        assert!(thermal.fans().suspend().is_err());
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(1)]);
+        assert!(thermal.fans().release().is_err());
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(1)]);
     }
 
     #[test]

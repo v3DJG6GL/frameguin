@@ -1125,6 +1125,9 @@ pub struct Vents {
     pub fan_control: bool,
     /// Firmware refusing every fan write.
     pub refusing_fan_writes: bool,
+    /// The fan writes the firmware refuses out of those it otherwise takes,
+    /// which a test can change between writes.
+    pub refuses: Mutex<fn(&FanWrite) -> bool>,
     pub fan_writes: Mutex<Vec<FanWrite>>,
 }
 
@@ -1153,6 +1156,7 @@ impl Default for Vents {
             failing_first: Mutex::new(0),
             fan_control: true,
             refusing_fan_writes: false,
+            refuses: Mutex::new(|_| false),
             fan_writes: Mutex::new(Vec::new()),
         }
     }
@@ -1203,7 +1207,8 @@ impl ThermalEc for Vents {
 
 impl Vents {
     fn fan_write(&self, write: FanWrite) -> DeviceResult<()> {
-        if self.refusing_fan_writes {
+        let refuses = *self.refuses.lock().unwrap();
+        if self.refusing_fan_writes || refuses(&write) {
             return Err(DeviceError::Failed("invalid command".into()));
         }
         self.fan_writes.lock().unwrap().push(write);
