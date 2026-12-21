@@ -226,7 +226,13 @@ fn power(port: &PortReading) -> String {
 /// for the absence they do share.
 #[must_use]
 pub fn supply_label(ports: &[PortState]) -> String {
-    powering(ports).map_or_else(|| NO_SUPPLY.to_owned(), |(_, port)| power(port))
+    supply_watts(ports).unwrap_or_else(|| NO_SUPPLY.to_owned())
+}
+
+/// The watts of the contract the machine is powered under, and None where no
+/// port is supplying.
+pub(crate) fn supply_watts(ports: &[PortState]) -> Option<String> {
+    powering(ports).map(|(_, port)| power(port))
 }
 
 /// Where the power is coming in, to sit under [`supply_label`]. None where

@@ -13,6 +13,10 @@
 //! like any tick, so opening a window cannot leave another showing what it saw
 //! before.
 //!
+//! What limits the charge rate is the one figure settled over several readings
+//! ([`Settled`]), and the feed settles it for the same reason: two windows
+//! counting for themselves could name two limits at once.
+//!
 //! The timer exists only while something is subscribed, which is what keeps a
 //! window hidden to the tray costing nothing: a view subscribes as it is
 //! mapped and its subscription goes with it.
@@ -27,6 +31,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use frameguin_contract::DeviceResult;
+use frameguin_model::control::battery::limiter::Settled;
 use frameguin_model::reading::{self, Failure, Reading, Request};
 use gtk4 as gtk;
 use gtk4::glib;
@@ -159,6 +164,7 @@ pub(crate) struct Feed {
     /// Dropped with the last view and at a write, so nothing is shown a
     /// reading from before its window hid or from before a write.
     last: RefCell<Option<Last>>,
+    limiter: RefCell<Settled>,
 }
 
 impl Feed {
@@ -174,6 +180,7 @@ impl Feed {
             writes: Cell::default(),
             writing: Cell::default(),
             last: RefCell::default(),
+            limiter: RefCell::default(),
         }
     }
 
@@ -246,6 +253,7 @@ impl Feed {
         if empty {
             self.timer.set(None);
             self.last.take();
+            self.limiter.take();
         }
     }
 
@@ -369,11 +377,12 @@ impl Feed {
         if !ticks.is_multiple_of(CONDITION_EVERY) {
             request = request.without(Request::CONDITION);
         }
-        let (reading, failures) = reading::read(&controls, request).await;
-        let reading = Rc::new(reading);
+        let (mut reading, failures) = reading::read(&controls, request).await;
         if self.writes.get() != writes || self.writing.get() > 0 {
-            return Ok((reading, failures));
+            return Ok((Rc::new(reading), failures));
         }
+        self.settle_limiter(request, &mut reading);
+        let reading = Rc::new(reading);
         self.last.replace(Some(Last {
             reading: reading.clone(),
             request,
@@ -392,6 +401,16 @@ impl Feed {
             show(&reading);
         }
         Ok((reading, failures))
+    }
+
+    /// Starts over at a reading nothing asked the limiter of: the charger may
+    /// be swapped before it is next asked for.
+    fn settle_limiter(&self, request: Request, reading: &mut Reading) {
+        if !request.contains(Request::CHARGE_LIMITER) {
+            self.limiter.take();
+        } else if let Some(info) = &reading.info {
+            reading.charge_limiter = self.limiter.borrow_mut().take(info, reading.charge_limiter);
+        }
     }
 }
 

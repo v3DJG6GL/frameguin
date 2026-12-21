@@ -40,6 +40,7 @@ Every heading in the file appears here.
 | Charger and its port | Read | Read | — | Read, per port | Read, without the port |
 | Battery charge and flow | Read | Read | Read | Read | Read, with a week's history |
 | Battery health | Read, with cell voltages and temperature | Read, with cell voltages and temperature | Read | Read | Read |
+| What limits the charge rate | Read, on the Laptop 13 Pro | — | — | — | — |
 | Battery extender | Read | — | Set | — | — |
 
 ## Thermals and power

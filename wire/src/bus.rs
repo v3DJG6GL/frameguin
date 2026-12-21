@@ -4,11 +4,11 @@
 
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
-    ChargeCurrentLimit, ChargingLedControl, ChargingLedFeature, ChargingLedSide, ChassisControl,
-    ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult, ExtenderState,
-    FanDuty, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel, PrivacyState,
-    PrivacySwitchesControl, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
-    Thresholds, Throttle, TouchpadControl, TouchscreenControl, UsbControl,
+    ChargeCurrentLimit, ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
+    ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult,
+    ExtenderState, FanDuty, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
+    PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature, ThermalLayout,
+    ThermalState, Thresholds, Throttle, TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::{FrameguinProxy, Proxies, from_bus_error, proxy};
@@ -77,6 +77,10 @@ impl BatteryControl for Bus {
 
     async fn extender(&self) -> DeviceResult<ExtenderState> {
         call(self.devices.battery.get_extender()).await
+    }
+
+    async fn charge_limiter(&self) -> DeviceResult<ChargeLimiter> {
+        call(self.devices.battery.get_charge_limiter()).await
     }
 }
 

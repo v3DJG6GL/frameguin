@@ -12,10 +12,10 @@ use std::task::{Context, Poll, Waker};
 
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryInfo, BatteryState, CcPolarity, ChargeCurrentLimit,
-    ChargeFlow, ChassisState, ClickForce, DataRole, DeckMode, DeckState, Detail, DeviceError,
-    DeviceResult, Epr, ExtenderStage, ExtenderState, Identity, LinkState, NetworkLink, PartKind,
-    Platform, PortPartner, PortReading, PortRegisters, PowerLedLevel, PowerRole, PrivacyState,
-    UsbSpeed,
+    ChargeFlow, ChargeLimiter, ChassisState, ClickForce, DataRole, DeckMode, DeckState, Detail,
+    DeviceError, DeviceResult, Epr, ExtenderStage, ExtenderState, Identity, LinkState, NetworkLink,
+    PartKind, Platform, PortPartner, PortReading, PortRegisters, PowerLedLevel, PowerRole,
+    PrivacyState, UsbSpeed,
 };
 
 use crate::bay;
@@ -225,6 +225,8 @@ pub struct EcCharger {
     pub refusing: bool,
     pub written: Mutex<Vec<ChargeCurrentLimit>>,
     pub extender: bool,
+    /// None on a charger whose registers nothing decodes.
+    pub limiter: Option<ChargeLimiter>,
 }
 
 impl Default for EcCharger {
@@ -236,6 +238,7 @@ impl Default for EcCharger {
             refusing: false,
             written: Mutex::default(),
             extender: true,
+            limiter: Some(ChargeLimiter::Charger),
         }
     }
 }
@@ -245,6 +248,7 @@ impl EcCharger {
     pub fn on(platform: Platform) -> Self {
         Self {
             lifted_on_sleep: ec::lifts_current_limit_on_sleep(platform),
+            limiter: ec::carries_raa489108(platform).then_some(ChargeLimiter::Charger),
             ..Self::default()
         }
     }
@@ -282,6 +286,15 @@ impl Charger for EcCharger {
         } else {
             Err(DeviceError::Failed("invalid command".into()))
         }
+    }
+
+    fn charge_limiter_supported(&self) -> bool {
+        self.limiter.is_some()
+    }
+
+    fn charge_limiter(&self) -> DeviceResult<ChargeLimiter> {
+        self.limiter
+            .ok_or_else(|| DeviceError::Failed("no such charger".into()))
     }
 }
 

@@ -13,8 +13,8 @@
 use crate::error::DeviceResult;
 use crate::vocabulary::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
-    ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce, DeckMode,
-    DeckState, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel, PrivacyState,
+    ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
+    DeckMode, DeckState, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel, PrivacyState,
     ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
@@ -158,4 +158,6 @@ pub trait BatteryControl {
     async fn set_charge_current_limit(&self, limit: ChargeCurrentLimit) -> DeviceResult<bool>;
     /// Offered only under [`BatteryFeature::Extender`].
     async fn extender(&self) -> DeviceResult<ExtenderState>;
+    /// Offered only under [`BatteryFeature::ChargeLimiter`].
+    async fn charge_limiter(&self) -> DeviceResult<ChargeLimiter>;
 }

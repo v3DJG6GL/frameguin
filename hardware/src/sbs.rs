@@ -41,6 +41,10 @@ pub(crate) const BATTERY_STATUS: u16 = 0x16;
 /// carries, as freshly as the ask, and on every board rather than only those
 /// that wire the relay.
 pub(crate) const TEMPERATURE: u16 = 0x08;
+/// `SB_CURRENT`, in mA and signed, a charge positive.
+pub(crate) const CURRENT: u16 = 0x0a;
+/// `SB_CHARGING_CURRENT`, the charge current the pack asks for, in mA.
+pub(crate) const CHARGING_CURRENT: u16 = 0x14;
 
 /// Tenths of a Kelvin between absolute zero and freezing, for turning the
 /// pack's reading into tenths of a degree Celsius. The true offset is 2731.5;

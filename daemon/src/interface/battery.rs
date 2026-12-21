@@ -61,4 +61,8 @@ impl Served<Battery> {
     async fn get_extender(&self) -> fdo::Result<contract::ExtenderState> {
         self.device().extender().await.map_err(fdo_error)
     }
+
+    async fn get_charge_limiter(&self) -> fdo::Result<contract::ChargeLimiter> {
+        self.device().charge_limiter().await.map_err(fdo_error)
+    }
 }

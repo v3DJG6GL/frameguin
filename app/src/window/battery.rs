@@ -13,7 +13,9 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use frameguin_contract::{BatteryFeature, BatteryState, ChargeCurrentLimit, PortState};
+use frameguin_contract::{
+    BatteryFeature, BatteryState, ChargeCurrentLimit, ChargeLimiter, PortState,
+};
 use frameguin_model::control::battery::{
     self, CUSTOM_CHARGE_STEP_MA, ChargeSpeeds, MIN_CHARGE_LIMIT, MIN_CUSTOM_CHARGE_MA,
     NO_CHARGE_LIMIT, custom_charge_ma,
@@ -23,7 +25,7 @@ use frameguin_model::port::Placement;
 use frameguin_model::reading::Request;
 use frameguin_modelview::battery::{
     ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
-    reading::{charge_flow_label, percent_label},
+    reading::{limited_flow_label, percent_label},
 };
 use frameguin_modelview::ports::{supply_label, supply_port};
 use frameguin_modelview::rows::Custom;
@@ -204,9 +206,10 @@ impl Group {
     /// Shows a battery reading. No `sync` guard and no `Custom` question,
     /// unlike every other show here: nothing on this row writes back, so
     /// there is no handler to hold off.
-    fn show_state(&self, state: BatteryState) {
+    fn show_state(&self, state: BatteryState, limiter: Option<ChargeLimiter>) {
         self.state_percent.set_label(&percent_label(state.percent));
-        self.state_row.set_subtitle(&charge_flow_label(state));
+        self.state_row
+            .set_subtitle(&limited_flow_label(state, limiter));
     }
 
     fn show_charger(&self, ports: &[PortState]) {
@@ -258,11 +261,13 @@ impl Group {
     /// its menu is about to show.
     pub(crate) fn watch(&self, ui: &Rc<Ui>) {
         let row_ui = ui.clone();
-        let request = Request::BATTERY.with(Request::PORTS);
+        let request = Request::BATTERY
+            .with(Request::CHARGE_LIMITER)
+            .with(Request::PORTS);
         show_while_mapped(&ui.feed, &self.state_row, request, move |reading| {
             let group = &row_ui.battery;
             if let Some(info) = &reading.info {
-                group.show_state(info.state);
+                group.show_state(info.state, reading.charge_limiter);
             }
             // The load has only what an earlier reading left, so the first
             // reading after it names the rates where the load found none.

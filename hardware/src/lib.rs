@@ -26,7 +26,8 @@
 //! `pd_controller` what a PD controller reads of a port's cable, contract
 //! and bus and where each board's controllers sit, `bay` what an expansion
 //! bay module's descriptor declares, `ccg3` what an HDMI or
-//! `DisplayPort` card's firmware report means, `platform` which board the
+//! `DisplayPort` card's firmware report means, `charger` what the charger
+//! chip's registers say limits the charge rate, `platform` which board the
 //! DMI strings name, `extender` what the battery extender command carries,
 //! `edid` what a panel's own block says it is, `state` the store for what
 //! cannot be read back and what was asked for, `lifetime` what holds a
@@ -52,6 +53,7 @@ pub(crate) mod bay;
 pub(crate) mod block;
 pub(crate) mod build_info;
 pub(crate) mod ccg3;
+pub(crate) mod charger;
 pub mod device;
 pub(crate) mod dmi;
 pub(crate) mod drm;

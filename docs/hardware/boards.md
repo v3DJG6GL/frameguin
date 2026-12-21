@@ -58,6 +58,7 @@ as the controls above.
 |---|---|---|---|---|---|---|---|---|---|---|
 | [Battery charge and flow](battery.md#the-ecs-battery-block) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
 | [Battery condition](battery.md#the-pack-over-ic) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
+| [What limits the charge rate](battery.md#the-charger) | Tested | -- | -- | -- | -- | -- | -- | -- | -- | -- |
 | [Battery extender](battery.md#battery-extender) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
 | [USB-C ports](usb-c.md#host-commands) | Tested | Expected | -- | Expected | Expected | Expected | Expected | Expected | -- | Expected |
 | [Chassis open](chassis.md#the-chassis-open-switch) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | -- |
@@ -69,5 +70,9 @@ as the controls above.
 | [Thermal thresholds](thermal.md#thresholds) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected |
 | [Throttle status](thermal.md#throttle-status) | Tested | Expected | -- | Expected | Expected | Expected | -- | Expected | -- | Expected |
 
+- What limits the charge rate is read from the charger's own registers, and
+  only the RAA489108's are decoded. A pack draining with a charger attached
+  is told from the battery block alone, so every board with a battery names
+  that charger as falling short.
 - `sunflower` has the fan duty read on `fwk-sunflower-dahlia-2026-09-30`
   alone.

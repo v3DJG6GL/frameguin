@@ -3,9 +3,9 @@
 
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
-    ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce, DeckMode,
-    DeckState, ExtenderState, FanDuty, Identity, PortSet, PortState, PowerLedLevel, PrivacyState,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
+    DeckMode, DeckState, ExtenderState, FanDuty, Identity, PortSet, PortState, PowerLedLevel,
+    PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
 use crate::{BUS_NAME, OBJECT_PATH};
@@ -113,6 +113,7 @@ pub trait Battery {
     async fn get_charge_current_limit(&self) -> zbus::Result<ChargeCurrentLimit>;
     async fn set_charge_current_limit(&self, limit: ChargeCurrentLimit) -> zbus::Result<bool>;
     async fn get_extender(&self) -> zbus::Result<ExtenderState>;
+    async fn get_charge_limiter(&self) -> zbus::Result<ChargeLimiter>;
 }
 
 /// The USB-C ports, on their own interface at the same path and absent from

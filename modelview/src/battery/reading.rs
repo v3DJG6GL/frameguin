@@ -2,8 +2,9 @@
 //! status row and the tray's line show, spelled once so no two views can
 //! render one reading two ways.
 
-use frameguin_contract::{BatteryAlarm, BatteryState, ChargeFlow};
+use frameguin_contract::{BatteryAlarm, BatteryState, ChargeFlow, ChargeLimiter, PortState};
 
+use crate::ports::supply_watts;
 use crate::units::{self, Kind, cell_volts, millivolts, volts, watt_hours, watts};
 use crate::words::joined;
 
@@ -43,6 +44,38 @@ pub fn charge_direction(state: BatteryState) -> &'static str {
     }
 }
 
+/// What holds the charge rate where it is, to sit under the power it explains,
+/// and None where nothing read explains it. On a draining pack only the charger
+/// is named, a limit settled while it charged explaining nothing. `ports` give
+/// the charger's watts, which the line goes without where none is supplying.
+#[must_use]
+pub fn charge_limiter(
+    flow: ChargeFlow,
+    limiter: ChargeLimiter,
+    ports: &[PortState],
+) -> Option<String> {
+    match (flow, limiter) {
+        (ChargeFlow::Discharging, ChargeLimiter::Charger) => {
+            let supply = supply_watts(ports).map_or_else(
+                || "The charger".to_owned(),
+                |watts| format!("The charger's {watts}"),
+            );
+            Some(format!(
+                "{supply} isn't enough to run the laptop. The battery covers the rest."
+            ))
+        }
+        (_, ChargeLimiter::Charger) => Some(supply_watts(ports).map_or_else(
+            || "Limited by the charger. It also runs the laptop.".to_owned(),
+            |watts| format!("Limited by the charger. Its {watts} also runs the laptop."),
+        )),
+        (ChargeFlow::Discharging, _) | (_, ChargeLimiter::Unclear) => None,
+        (_, ChargeLimiter::ChargeSpeed) => Some("Limited by the charge speed".to_owned()),
+        (_, ChargeLimiter::Battery) => {
+            Some("Limited by the battery. It takes no more than this right now.".to_owned())
+        }
+    }
+}
+
 /// The rate as power, for the row that shows it beside the current and the
 /// voltage whose product it is. Unknown rather than zero where the pack
 /// reports no voltage: a watt figure computed from a voltage that isn't there
@@ -65,6 +98,22 @@ pub fn charge_flow_label(state: BatteryState) -> String {
         Some(power) if state.milliamps != 0 => format!("{direction} at {power}"),
         _ => direction.to_string(),
     }
+}
+
+/// [`charge_flow_label`] with what holds the rate down, for a row with no other
+/// line for it. The pack's own limit goes unnamed, a pack that gets all it
+/// takes being an ordinary charge.
+#[must_use]
+pub fn limited_flow_label(state: BatteryState, limiter: Option<ChargeLimiter>) -> String {
+    let flow = charge_flow_label(state);
+    let limit = match (state.flow, limiter) {
+        (ChargeFlow::Discharging, Some(ChargeLimiter::Charger)) => "the charger can't keep up",
+        (_, Some(ChargeLimiter::Charger)) => "limited by the charger",
+        (ChargeFlow::Discharging, _)
+        | (_, Some(ChargeLimiter::Battery | ChargeLimiter::Unclear) | None) => return flow,
+        (_, Some(ChargeLimiter::ChargeSpeed)) => "limited by the charge speed",
+    };
+    joined([flow.as_str(), limit])
 }
 
 /// A capacity as the energy it holds, taken against the pack's nominal
@@ -188,13 +237,110 @@ pub fn charge_brief(state: BatteryState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use frameguin_contract::{BatteryState, ChargeFlow};
+    use frameguin_contract::{BatteryState, ChargeFlow, ChargeLimiter, PortReading, PortState};
 
     use super::{
-        battery_summary, capacity, charge_brief, charge_direction, charge_flow_label, power_label,
-        retention_label,
+        battery_summary, capacity, charge_brief, charge_direction, charge_flow_label,
+        charge_limiter, limited_flow_label, power_label, retention_label,
     };
-    use frameguin_model::fixtures::{CAPACITY, NOMINAL_MILLIVOLTS, state};
+    use frameguin_model::fixtures::{CAPACITY, NOMINAL_MILLIVOLTS, on, reading, state};
+
+    #[test]
+    fn a_charger_that_limits_the_rate_is_named_with_its_watts() {
+        let small = on(PortReading {
+            milliamps: 2000,
+            ..reading(0)
+        });
+        assert_eq!(
+            charge_limiter(ChargeFlow::Charging, ChargeLimiter::Charger, &[small]).as_deref(),
+            Some("Limited by the charger. Its 40 W also runs the laptop.")
+        );
+        assert_eq!(
+            charge_limiter(ChargeFlow::Charging, ChargeLimiter::Charger, &[]).as_deref(),
+            Some("Limited by the charger. It also runs the laptop.")
+        );
+    }
+
+    #[test]
+    fn a_cap_and_a_pack_that_limit_the_rate_are_named() {
+        assert_eq!(
+            charge_limiter(ChargeFlow::Charging, ChargeLimiter::ChargeSpeed, &[]).as_deref(),
+            Some("Limited by the charge speed")
+        );
+        assert_eq!(
+            charge_limiter(ChargeFlow::Charging, ChargeLimiter::Battery, &[]).as_deref(),
+            Some("Limited by the battery. It takes no more than this right now.")
+        );
+    }
+
+    #[test]
+    fn a_rate_held_down_from_outside_the_pack_says_by_what() {
+        let charging = state(ChargeFlow::Charging, 500);
+        assert_eq!(
+            limited_flow_label(charging, Some(ChargeLimiter::Charger)),
+            "Charging at 7.7 W · limited by the charger"
+        );
+        assert_eq!(
+            limited_flow_label(charging, Some(ChargeLimiter::ChargeSpeed)),
+            "Charging at 7.7 W · limited by the charge speed"
+        );
+        for unnamed in [
+            Some(ChargeLimiter::Battery),
+            Some(ChargeLimiter::Unclear),
+            None,
+        ] {
+            assert_eq!(limited_flow_label(charging, unnamed), "Charging at 7.7 W");
+        }
+    }
+
+    #[test]
+    fn a_charger_the_pack_makes_up_for_is_said_to_fall_short() {
+        let small = on(PortReading {
+            milliamps: 1100,
+            ..reading(0)
+        });
+        let draining = |ports: &[PortState]| {
+            charge_limiter(ChargeFlow::Discharging, ChargeLimiter::Charger, ports)
+        };
+        assert_eq!(
+            draining(&[small]).as_deref(),
+            Some("The charger's 22 W isn't enough to run the laptop. The battery covers the rest.")
+        );
+        assert_eq!(
+            draining(&[]).as_deref(),
+            Some("The charger isn't enough to run the laptop. The battery covers the rest.")
+        );
+        assert_eq!(
+            limited_flow_label(
+                state(ChargeFlow::Discharging, 500),
+                Some(ChargeLimiter::Charger)
+            ),
+            "Discharging at 7.7 W · the charger can't keep up"
+        );
+    }
+
+    #[test]
+    fn a_limit_settled_while_charging_is_not_named_on_a_draining_pack() {
+        for settled in [
+            ChargeLimiter::ChargeSpeed,
+            ChargeLimiter::Battery,
+            ChargeLimiter::Unclear,
+        ] {
+            assert_eq!(charge_limiter(ChargeFlow::Discharging, settled, &[]), None);
+            assert_eq!(
+                limited_flow_label(state(ChargeFlow::Discharging, 500), Some(settled)),
+                "Discharging at 7.7 W"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unclear_limit_is_not_named() {
+        assert_eq!(
+            charge_limiter(ChargeFlow::Charging, ChargeLimiter::Unclear, &[]),
+            None
+        );
+    }
 
     #[test]
     fn retention_is_the_last_full_charge_against_the_design_capacity() {

@@ -12,11 +12,11 @@
 //! and being wrong here means a report showing a row it did not read.
 
 use frameguin_contract::{
-    Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargingLedControl,
-    ChargingLedFeature, ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, DeckState,
-    DeviceError, DeviceResult, ExtenderState, FanDuty, PortState, PortsControl, PrivacyState,
-    PrivacySwitchesControl, ThermalControl, ThermalFeature, ThermalState, Thresholds, Throttle,
-    UsbControl,
+    Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeFlow,
+    ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide, ChassisControl,
+    ChassisFeature, ChassisState, DeckState, DeviceError, DeviceResult, ExtenderState, FanDuty,
+    PortState, PortsControl, PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature,
+    ThermalState, Thresholds, Throttle, UsbControl,
 };
 
 use crate::control::Controls;
@@ -64,6 +64,9 @@ impl Request {
     pub const FAN_DUTY: Self = Self(1 << 11);
     /// One host command.
     pub const THROTTLE: Self = Self(1 << 12);
+    /// I2C transfers to the charger and the pack's gauge, only while the pack
+    /// charges.
+    pub const CHARGE_LIMITER: Self = Self(1 << 13);
 
     /// Every extra either asks for.
     #[must_use]
@@ -102,6 +105,7 @@ pub struct ExtenderReading {
 pub struct Reading {
     pub info: Option<BatteryInfo>,
     pub condition: Option<BatteryCondition>,
+    pub charge_limiter: Option<ChargeLimiter>,
     pub ports: Option<Vec<PortState>>,
     pub chassis: Option<ChassisState>,
     pub deck: Option<DeckState>,
@@ -142,6 +146,7 @@ pub enum Extra {
     Thresholds,
     FanDuty,
     Throttle,
+    ChargeLimiter,
 }
 
 impl Extra {
@@ -149,7 +154,9 @@ impl Extra {
     pub const fn requested(self, request: Request) -> bool {
         match self {
             Self::Battery => {
-                request.contains(Request::BATTERY) || request.contains(Request::EXTENDER)
+                request.contains(Request::BATTERY)
+                    || request.contains(Request::EXTENDER)
+                    || request.contains(Request::CHARGE_LIMITER)
             }
             Self::Condition => request.contains(Request::CONDITION),
             Self::Ports => request.contains(Request::PORTS),
@@ -163,6 +170,7 @@ impl Extra {
             Self::Thresholds => request.contains(Request::THRESHOLDS),
             Self::FanDuty => request.contains(Request::FAN_DUTY),
             Self::Throttle => request.contains(Request::THROTTLE),
+            Self::ChargeLimiter => request.contains(Request::CHARGE_LIMITER),
         }
     }
 }
@@ -210,7 +218,11 @@ impl Extras {
 async fn battery_column<C: BatteryControl>(
     extras: &mut Extras,
     controls: &Controls<C>,
-) -> (Option<BatteryInfo>, Option<BatteryCondition>) {
+) -> (
+    Option<BatteryInfo>,
+    Option<BatteryCondition>,
+    Option<ChargeLimiter>,
+) {
     let battery = controls.battery.as_ref();
     let info = extras.read(Extra::Battery, battery.map(|b| b.read())).await;
     let condition = extras
@@ -221,7 +233,16 @@ async fn battery_column<C: BatteryControl>(
                 .map(|b| b.condition()),
         )
         .await;
-    (info, condition)
+    let charging = info
+        .as_ref()
+        .is_some_and(|info| info.state.flow == ChargeFlow::Charging);
+    let charge_limiter = extras
+        .read(
+            Extra::ChargeLimiter,
+            battery.filter(|_| charging).map(|b| b.charge_limiter()),
+        )
+        .await;
+    (info, condition, charge_limiter)
 }
 
 async fn extender_column<C: BatteryControl>(
@@ -305,7 +326,9 @@ async fn thermal_column<C: ThermalControl>(
 
 /// Reads what `request` asks for, and hands back the extras that failed. A
 /// device the board does not have, or an extra its device does not offer, is
-/// not a failure: its field arrives as None, as one nothing asked for does.
+/// not a failure: its field arrives as None, as one nothing asked for does. The
+/// charge limiter alone arrives as [`ChargeLimiter::Unclear`] where the pack
+/// charges and does not offer it, None there being a read that missed.
 pub async fn read<C>(controls: &Controls<C>, request: Request) -> (Reading, Vec<Failure>)
 where
     C: BatteryControl
@@ -320,7 +343,7 @@ where
         request,
         failures: Vec::new(),
     };
-    let (info, condition) = battery_column(&mut extras, controls).await;
+    let (info, condition, charge_limiter) = battery_column(&mut extras, controls).await;
     // Asked of the ports control rather than the pack's: a board can have
     // one and not the other.
     let ports = extras
@@ -351,6 +374,7 @@ where
     let reading = Reading {
         info,
         condition,
+        charge_limiter,
         ports,
         chassis,
         deck,
@@ -370,7 +394,7 @@ where
 mod tests {
     use std::rc::Rc;
 
-    use frameguin_contract::DeviceError;
+    use frameguin_contract::{ChargeFlow, ChargeLimiter, DeviceError};
 
     use super::{Extra, Request, read};
     use crate::control::Controls;
@@ -399,6 +423,7 @@ mod tests {
             Request::THRESHOLDS,
             Request::FAN_DUTY,
             Request::THROTTLE,
+            Request::CHARGE_LIMITER,
         ];
         assert_eq!(empty.with(empty), empty);
         for request in requests {
@@ -422,7 +447,8 @@ mod tests {
             .with(Request::USB)
             .with(Request::THERMAL)
             .with(Request::FAN_DUTY)
-            .with(Request::THROTTLE);
+            .with(Request::THROTTLE)
+            .with(Request::CHARGE_LIMITER);
         let both = left.with(right);
         assert_eq!(right.with(left), both);
         assert!(both.contains(left));
@@ -487,6 +513,34 @@ mod tests {
         assert!(reading.condition.is_none());
         assert!(reading.extender.is_none());
         assert!(failures.is_empty());
+    }
+
+    #[test]
+    fn the_charge_limiter_is_unclear_where_the_battery_does_not_offer_it() {
+        let (_, controls) = detected();
+        let (reading, failures) = ready(read(&controls, Request::CHARGE_LIMITER));
+        assert_eq!(reading.charge_limiter, Some(ChargeLimiter::Unclear));
+        assert!(failures.is_empty());
+
+        let machine = Machine::new();
+        machine.limiter.set(Some(ChargeLimiter::Charger));
+        machine.flow.set(ChargeFlow::Charging);
+        let controls = ready(Controls::detect(&machine)).unwrap();
+        let (reading, failures) = ready(read(&controls, Request::CHARGE_LIMITER));
+        assert_eq!(reading.charge_limiter, Some(ChargeLimiter::Charger));
+        assert!(failures.is_empty());
+    }
+
+    #[test]
+    fn the_charge_limiter_is_not_read_while_the_pack_is_not_charging() {
+        let machine = Machine::new();
+        machine.limiter.set(Some(ChargeLimiter::Charger));
+        let controls = ready(Controls::detect(&machine)).unwrap();
+        for flow in [ChargeFlow::Idle, ChargeFlow::Discharging] {
+            machine.flow.set(flow);
+            let (reading, _) = ready(read(&controls, Request::CHARGE_LIMITER));
+            assert_eq!(reading.charge_limiter, None);
+        }
     }
 
     #[test]

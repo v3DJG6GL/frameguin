@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use async_io::Async;
 use frameguin_contract::{
-    BatteryFeature, Board, ChargeCurrentLimit, ChargingLedFeature, ChargingLedSide, ChassisFeature,
-    ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask, PortPartner,
-    PowerLedLevel, Temperature, ThermalFeature, Throttle, VENDOR,
+    BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
+    ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
+    PortPartner, PowerLedLevel, Temperature, ThermalFeature, Throttle, VENDOR,
 };
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
@@ -242,7 +242,8 @@ fn every_getter_answers_through_its_proxy() {
                 BatteryFeature::Condition,
                 BatteryFeature::ChargeLimit,
                 BatteryFeature::ChargeCurrentLimit,
-                BatteryFeature::Extender
+                BatteryFeature::Extender,
+                BatteryFeature::ChargeLimiter
             ]
         );
         assert_eq!(p.battery.get_charge_limit().await.unwrap(), 100);
@@ -251,6 +252,10 @@ fn every_getter_answers_through_its_proxy() {
             ChargeCurrentLimit::NoLimit
         );
         assert_eq!(p.battery.get_extender().await.unwrap(), EXTENDER);
+        assert_eq!(
+            p.battery.get_charge_limiter().await.unwrap(),
+            ChargeLimiter::Charger
+        );
         assert_eq!(
             p.power_led.get_brightness().await.unwrap(),
             (55, PowerLedLevel::High)

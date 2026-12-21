@@ -147,7 +147,8 @@ impl Platform {
 
 /// What a battery offers past the block every pack answers with, each a
 /// separate question of the hardware: the pack's own report over the EC's
-/// passthrough, the two limits the charger takes, and the extender's state.
+/// passthrough, the two limits the charger takes, the extender's state, and
+/// what limits the charge rate.
 #[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
 #[zvariant(signature = "s")]
 #[serde(rename_all = "kebab-case")]
@@ -161,6 +162,22 @@ pub enum BatteryFeature {
     ChargeLimit,
     ChargeCurrentLimit,
     Extender,
+    ChargeLimiter,
+}
+
+/// What holds the charge rate where it is.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+#[zvariant(signature = "s")]
+#[serde(rename_all = "kebab-case")]
+pub enum ChargeLimiter {
+    /// The supply gives no more, the machine drawing from it first.
+    Charger,
+    /// The charge current limit, below what the pack asks for.
+    ChargeSpeed,
+    /// The pack takes no more.
+    Battery,
+    /// The pack is not charging, or nothing read explains its rate.
+    Unclear,
 }
 
 /// How far the EC's battery extender has lowered the window it holds a

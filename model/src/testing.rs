@@ -4,12 +4,13 @@ use std::task::{Context, Poll, Waker};
 
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
-    ChargeCurrentLimit, ChargeFlow, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
-    ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceError,
-    DeviceResult, ExtenderStage, ExtenderState, Fan, FanDuty, NO_CHARGE_LIMIT, PortSet, PortState,
-    PortsControl, PowerLedControl, PowerLedLevel, PrivacyState, PrivacySwitchesControl, Sensor,
-    SensorReading, Temperature, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
-    Thresholds, Throttle, ThrottleSource, TouchpadControl, TouchscreenControl, UsbControl,
+    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChargingLedControl, ChargingLedFeature,
+    ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState,
+    DeviceError, DeviceResult, ExtenderStage, ExtenderState, Fan, FanDuty, NO_CHARGE_LIMIT,
+    PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel, PrivacyState,
+    PrivacySwitchesControl, Sensor, SensorReading, Temperature, ThermalControl, ThermalFeature,
+    ThermalLayout, ThermalState, Thresholds, Throttle, ThrottleSource, TouchpadControl,
+    TouchscreenControl, UsbControl,
 };
 
 use crate::fixtures::card;
@@ -90,6 +91,9 @@ pub(crate) struct Machine {
     pub(crate) usb: Fault,
     pub(crate) charge_limit: Fault,
     pub(crate) extender: Cell<bool>,
+    /// What limits the charge rate, and None on a battery not offering it.
+    pub(crate) limiter: Cell<Option<ChargeLimiter>>,
+    pub(crate) flow: Cell<ChargeFlow>,
     pub(crate) thresholds: Cell<bool>,
     pub(crate) fan_duty: Cell<bool>,
     pub(crate) limit: Cell<u8>,
@@ -118,6 +122,8 @@ impl Default for Machine {
             usb: Fault::default(),
             charge_limit: Fault::default(),
             extender: Cell::new(false),
+            limiter: Cell::new(None),
+            flow: Cell::new(block().state.flow),
             thresholds: Cell::new(true),
             fan_duty: Cell::new(true),
             limit: Cell::new(NO_CHARGE_LIMIT),
@@ -162,7 +168,9 @@ impl BoardControl for Machine {
 
 impl BatteryControl for Machine {
     async fn info(&self) -> DeviceResult<BatteryInfo> {
-        self.battery.read(block())
+        let mut info = block();
+        info.state.flow = self.flow.get();
+        self.battery.read(info)
     }
 
     async fn condition(&self) -> DeviceResult<BatteryCondition> {
@@ -177,6 +185,9 @@ impl BatteryControl for Machine {
         let mut features = vec![BatteryFeature::ChargeLimit];
         if self.extender.get() {
             features.push(BatteryFeature::Extender);
+        }
+        if self.limiter.get().is_some() {
+            features.push(BatteryFeature::ChargeLimiter);
         }
         self.battery.read(features)
     }
@@ -213,6 +224,11 @@ impl BatteryControl for Machine {
             reset_seconds: Some(30 * 60),
             held: None,
         })
+    }
+
+    async fn charge_limiter(&self) -> DeviceResult<ChargeLimiter> {
+        self.battery
+            .read(self.limiter.get().unwrap_or(ChargeLimiter::Unclear))
     }
 }
 

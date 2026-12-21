@@ -6,8 +6,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use frameguin_contract::{
-    BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeCurrentLimit, DeviceError,
-    DeviceResult, ExtenderState, MIN_CHARGE_LIMIT, NO_CHARGE_LIMIT,
+    BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeCurrentLimit,
+    ChargeLimiter, DeviceError, DeviceResult, ExtenderState, MIN_CHARGE_LIMIT, NO_CHARGE_LIMIT,
 };
 
 use crate::ec::{Charger, Ec, NO_CURRENT_LIMIT_MA, Pack};
@@ -65,6 +65,9 @@ impl Battery {
         }
         if features.contains(&BatteryFeature::ChargeLimit) && charger.extender().is_ok() {
             features.push(BatteryFeature::Extender);
+        }
+        if charger.charge_limiter_supported() && charger.charge_limiter().is_ok() {
+            features.push(BatteryFeature::ChargeLimiter);
         }
         let current_limit_holder = if charger.current_limit_lifted_on_sleep() {
             Lifetime::HostAwake
@@ -191,13 +194,19 @@ impl BatteryControl for Battery {
     async fn extender(&self) -> DeviceResult<ExtenderState> {
         self.charger.extender()
     }
+
+    async fn charge_limiter(&self) -> DeviceResult<ChargeLimiter> {
+        self.charger.charge_limiter()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use frameguin_contract::{BatteryControl, BatteryFeature, ChargeCurrentLimit, DeviceError};
+    use frameguin_contract::{
+        BatteryControl, BatteryFeature, ChargeCurrentLimit, ChargeLimiter, DeviceError,
+    };
 
     use super::{Battery, KEY_CURRENT_LIMIT, Restorable};
     use crate::ec::Pack;
@@ -217,6 +226,7 @@ mod tests {
         condition: bool,
         caps: bool,
         extender: bool,
+        limiter: bool,
         refusing: bool,
         ec_boot: Option<EcBoot>,
         host_boot: &'static str,
@@ -227,6 +237,7 @@ mod tests {
         condition: true,
         caps: true,
         extender: true,
+        limiter: true,
         refusing: false,
         ec_boot: Some(EC_BOOT),
         host_boot: HOST_BOOT,
@@ -268,6 +279,7 @@ mod tests {
         let ec = Arc::new(EcCharger {
             caps: machine.caps,
             extender: machine.extender,
+            limiter: machine.limiter.then_some(ChargeLimiter::Charger),
             lifted_on_sleep: machine.lifted_on_sleep,
             refusing: machine.refusing,
             ..EcCharger::default()
@@ -289,7 +301,8 @@ mod tests {
                 BatteryFeature::Condition,
                 BatteryFeature::ChargeLimit,
                 BatteryFeature::ChargeCurrentLimit,
-                BatteryFeature::Extender
+                BatteryFeature::Extender,
+                BatteryFeature::ChargeLimiter
             ])
         );
         let bare = over(
@@ -297,6 +310,7 @@ mod tests {
                 condition: false,
                 caps: false,
                 extender: false,
+                limiter: false,
                 ..FULL
             },
             &store,
@@ -307,6 +321,7 @@ mod tests {
         );
         assert!(ready(bare.battery.condition()).is_err());
         assert!(ready(bare.battery.extender()).is_err());
+        assert!(ready(bare.battery.charge_limiter()).is_err());
     }
 
     #[test]
@@ -314,6 +329,13 @@ mod tests {
         let store = Arc::new(Memory::default());
         let Bench { battery, .. } = over(&FULL, &store);
         assert_eq!(ready(battery.extender()), Ok(EXTENDER));
+    }
+
+    #[test]
+    fn the_limiter_is_read_from_the_charger() {
+        let store = Arc::new(Memory::default());
+        let Bench { battery, .. } = over(&FULL, &store);
+        assert_eq!(ready(battery.charge_limiter()), Ok(ChargeLimiter::Charger));
     }
 
     #[test]

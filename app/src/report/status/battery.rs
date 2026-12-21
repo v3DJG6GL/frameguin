@@ -12,8 +12,8 @@ use frameguin_model::control::battery::Battery;
 use frameguin_model::reading::{Reading, Request};
 use frameguin_modelview::battery::reading::{
     alarms_label, capacity, cell_spread, cell_voltages, charge_brief, charge_direction,
-    charger_label, current_label, percent_label, power_label, retention_label, temperature,
-    voltage_label,
+    charge_limiter, charger_label, current_label, percent_label, power_label, retention_label,
+    temperature, voltage_label,
 };
 use frameguin_wire::Bus;
 use gtk4 as gtk;
@@ -30,6 +30,8 @@ struct Report {
     charger: gtk::Label,
     current: gtk::Label,
     voltage: gtk::Label,
+    /// Its subtitle says what limits the charge rate, where that is known.
+    power_row: adw::ActionRow,
     power: gtk::Label,
     /// Hidden on a board whose pack will not answer over I2C, which is the
     /// same feature the spread's row below waits on.
@@ -84,6 +86,12 @@ impl Report {
         self.voltage
             .set_label(&voltage_label(info.state.millivolts));
         self.power.set_label(&power_label(info.state));
+        let ports = reading.ports.as_deref().unwrap_or_default();
+        let limiter = reading
+            .charge_limiter
+            .and_then(|limiter| charge_limiter(info.state.flow, limiter, ports));
+        self.power_row
+            .set_subtitle(limiter.as_deref().unwrap_or_default());
         self.critical_row.set_visible(info.critical);
 
         // All three against the nominal voltage rather than the one the pack
@@ -129,7 +137,11 @@ pub(super) fn add(
     // Both rows read the pack over I2C, so one feature answers for the pair.
     report.temperature_row.set_visible(condition);
     report.spread_row.set_visible(condition);
-    let request = Request::BATTERY.with(Request::CONDITION.when(condition));
+    // The charger's watts are its port's, so the two are read together.
+    let request = Request::BATTERY
+        .with(Request::CONDITION.when(condition))
+        .with(Request::CHARGE_LIMITER)
+        .with(Request::PORTS);
     show_while_mapped(feed, &page, request, move |reading| report.show(reading));
 }
 
@@ -139,10 +151,9 @@ fn build_rows(page: &adw::PreferencesPage) -> Rc<Report> {
     let status_group = adw::PreferencesGroup::new();
     let (charge_row, charge) = value_row(&status_group, "Charge");
     let charger = value(&status_group, "Charger");
+    let (power_row, power) = value_row(&status_group, "Power");
     let current = value(&status_group, "Current");
     let voltage = value(&status_group, "Voltage");
-    // Under the two it is the product of, so the arithmetic is visible.
-    let power = value(&status_group, "Power");
     let (temperature_row, temperature) = value_row(&status_group, "Temperature");
     // Hidden until the pack's features say there is a sensor; a row that
     // appeared empty would read as one that failed to fill.
@@ -186,6 +197,7 @@ fn build_rows(page: &adw::PreferencesPage) -> Rc<Report> {
         charger,
         current,
         voltage,
+        power_row,
         power,
         temperature_row,
         temperature,

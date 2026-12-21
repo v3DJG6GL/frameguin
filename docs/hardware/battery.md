@@ -126,6 +126,11 @@ is what separates the packs the EC tree knows:
   present and the rate is zero or `DISCHARGING` is clear, and discharging
   otherwise.
 
+- `CHARGING` is set where a charger is attached and the pack's current is not
+  negative (`batt_is_charging`, `charge_state.c`), and the block's rate is
+  the current without its sign. A charger too weak for the load therefore
+  shows as `DISCHARGING` with `AC_PRESENT` and a rate above zero.
+
 ## The pack over I²C
 
 - Every pack in the EC's devicetree is `battery-smart` at the same place:
@@ -429,6 +434,12 @@ Framework's own addition beside the charge limit, in `battery_extender.c`.
   BATGONE and ACOK; Information3 (`0x90`) pass-through mode. The
   `RAA489000_INFO2_*` decode in `isl923x.h` does not fit `0x4D` on this
   part: its OTG state is `0111`, not `0x9`.
+- The active loop alone does not say what limits the rate: under a supply
+  that just keeps up it flips between the adapter current limit and the
+  charge current from one read to the next, the pack getting nearly all it
+  asks for under both. Consequence: `charger::limiter` compares the pack's
+  current with the charge current the charger was told first, and asks the
+  loop only where the pack falls short.
 - `EC_CMD_CHARGE_STATE`, `0x00A0`: its get-state sub-command copies the
   charge loop's cached values, whether a charger is attached and the pack's
   charge, both already in the block, and three charger registers holding
@@ -458,6 +469,9 @@ Framework's own addition beside the charge limit, in `battery_extender.c`.
 | Charger registers while charging, uncapped and at a 50 % charge current limit | state CHARGE under the charge current loop; MaxSystemVoltage 18040 mV, ChargeCurrentLimit 4640 mA uncapped and 2320 mA capped: the pack's request, and the cap's share of it |
 | Charger registers below the charge limit | as with no limit |
 | Charger registers held at the charge limit | state VSYS under the MaxSystemVoltage loop, ChargeCurrentLimit 0, MaxSystemVoltage 7 to 10 mV above the pack and no current; just after the stop it sits at the pack's still-raised voltage, 113 mV above, and follows the pack down |
+| Charging near 70 % under a 2 A contract | state CHARGE under the adapter current limit loop, at 1900 mA; the pack gets 1624 to 1798 mA whether the charger is told 2320 mA or 4640 mA |
+| Charging near 70 % under a 20 V 5 A contract, uncapped | state CHARGE, the loop flipping between the adapter current limit, at 4748 mA, and the charge current; the pack gets 4344 to 4564 mA of the 4640 mA it asks for |
+| Under a changing processor load, by contract | 20 V 1.1 A: the pack's current swings between −2524 and +828 mA; 2 A: from about +1900 mA down to −1395 mA; 20 V 5 A at a 50 % cap: +2293 mA, dipping to +876 mA. Below zero the state stays CHARGE under the adapter current limit loop |
 
 ## System draw
 
@@ -525,6 +539,9 @@ Under one steady load:
 - Whether `psys`'s excess is an offset or a gain.
 - What sets the charger's VIN voltage loop to 2048 mV, half its 4096 mV
   default: `sakura/src/charger.c` does not write it.
+- Whether the MaxSystemVoltage loop is the active one while a pack near full
+  still charges, and what brings the input voltage loop up: neither has been
+  seen while charging.
 
 ## Sources
 

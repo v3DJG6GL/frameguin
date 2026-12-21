@@ -19,14 +19,15 @@ pub fn attempt(extra: Extra) -> &'static str {
         Extra::Thresholds => "Reading the thermal thresholds",
         Extra::FanDuty => "Reading the fan duty",
         Extra::Throttle => "Reading the throttle status",
+        Extra::ChargeLimiter => "Reading the charge rate's limit",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use frameguin_model::reading::Extra::{
-        Battery, ChargeLimit, ChargingLedSide, Chassis, Condition, Deck, Extender, FanDuty, Ports,
-        PrivacySwitches, Thermal, Thresholds, Throttle, Usb,
+        Battery, ChargeLimit, ChargeLimiter, ChargingLedSide, Chassis, Condition, Deck, Extender,
+        FanDuty, Ports, PrivacySwitches, Thermal, Thresholds, Throttle, Usb,
     };
 
     use super::attempt;
@@ -48,6 +49,7 @@ mod tests {
             Thresholds,
             FanDuty,
             Throttle,
+            ChargeLimiter,
         ] {
             assert!(attempt(extra).starts_with("Reading the "));
         }

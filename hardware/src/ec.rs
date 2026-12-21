@@ -27,6 +27,7 @@ use framework_lib::chromium_ec::i2c_passthrough::{
 use framework_lib::chromium_ec::{CrosEc, CrosEcDriver, EcError, EcResponseStatus, EcResult};
 use framework_lib::power;
 
+use crate::charger;
 use crate::extender;
 use crate::lifetime::EcBoot;
 use crate::part::{self, Identity};
@@ -131,7 +132,8 @@ pub trait SideEnables: Send + Sync {
 pub(crate) const NO_CURRENT_LIMIT_MA: u32 = u32::MAX;
 
 /// What the battery's device needs of the charger: the ceiling, the current
-/// cap, and the extender that lowers where a charged pack is held.
+/// cap, the extender that lowers where a charged pack is held, and what
+/// limits the charge rate.
 pub trait Charger: Send + Sync {
     fn charge_limit(&self) -> DeviceResult<u8>;
     fn set_charge_limit(&self, percent: u8) -> DeviceResult<()>;
@@ -143,6 +145,9 @@ pub trait Charger: Send + Sync {
     /// only with the EC.
     fn current_limit_lifted_on_sleep(&self) -> bool;
     fn extender(&self) -> DeviceResult<contract::ExtenderState>;
+    /// Whether the charger is one whose registers [`charger`] decodes.
+    fn charge_limiter_supported(&self) -> bool;
+    fn charge_limiter(&self) -> DeviceResult<contract::ChargeLimiter>;
 }
 
 /// An EC failure as a device raises it.
@@ -267,9 +272,17 @@ impl Ec {
     /// read is a transfer to a device the EC is also driving, so callers ask
     /// for one only where the EC's own copy is absent or known stale.
     fn sb_word(&self, register: u16) -> Option<u16> {
+        self.pack_bus_word(sbs::I2C_ADDR, register).ok()
+    }
+
+    fn charger_word(&self, register: u16) -> DeviceResult<u16> {
+        self.pack_bus_word(charger::I2C_ADDR, register)
+    }
+
+    /// One word from a device on the pack's bus.
+    fn pack_bus_word(&self, address: u16, register: u16) -> DeviceResult<u16> {
         let port = battery_i2c_port(self.platform);
-        let data = i2c_block::<2>(&self.ec(), port, sbs::I2C_ADDR, register).ok()?;
-        Some(u16::from_le_bytes(data))
+        i2c_block(&self.ec(), port, address, register).map(u16::from_le_bytes)
     }
 
     pub(crate) fn version(&self) -> EcResult<String> {
@@ -655,6 +668,45 @@ impl Charger for Ec {
             .send_command(extender::COMMAND, 0, &extender::READ_REQUEST)
             .map_err(device_error)?;
         extender::state(&raw, held)
+    }
+
+    fn charge_limiter_supported(&self) -> bool {
+        let (manufacturer, device) = charger::RAA489108;
+        carries_raa489108(self.platform)
+            && self.charger_word(charger::MANUFACTURER_ID) == Ok(manufacturer)
+            && self.charger_word(charger::DEVICE_ID) == Ok(device)
+    }
+
+    fn charge_limiter(&self) -> DeviceResult<contract::ChargeLimiter> {
+        Ok(charger::limiter(charger::Words {
+            information_1: self.charger_word(charger::INFORMATION_1)?,
+            information_2: self.charger_word(charger::INFORMATION_2)?,
+            told: self.charger_word(charger::CURRENT_LIMIT)?,
+            asked: self.pack_bus_word(sbs::I2C_ADDR, sbs::CHARGING_CURRENT)?,
+            // Not the EC's copy, which is unsigned and older than the words above.
+            current: self.pack_bus_word(sbs::I2C_ADDR, sbs::CURRENT)?,
+        }))
+    }
+}
+
+/// The boards whose charger is the RAA489108; every other carries a part
+/// with a register map of its own.
+pub(crate) const fn carries_raa489108(platform: Platform) -> bool {
+    match platform {
+        Platform::Laptop13ProUltra3 => true,
+        Platform::Laptop13Gen11
+        | Platform::Laptop13Gen12
+        | Platform::Laptop13Gen13
+        | Platform::Laptop13Ultra1
+        | Platform::Laptop13Amd7040
+        | Platform::Laptop13AmdAi300
+        | Platform::Laptop12Gen13
+        | Platform::Laptop12Core3
+        | Platform::Laptop16Amd7040
+        | Platform::Laptop16AmdAi300
+        | Platform::DesktopAmdAiMax300
+        | Platform::DesktopAmdAiMax400
+        | Platform::Unknown => false,
     }
 }
 

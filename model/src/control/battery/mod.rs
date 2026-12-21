@@ -1,7 +1,9 @@
 //! The battery: the pack and the two limits that shape its charging. What
-//! the extender holds the pack at is [`extender`]'s.
+//! the extender holds the pack at is [`extender`]'s, and what limits the
+//! charge rate [`limiter`]'s.
 
 pub mod extender;
+pub mod limiter;
 
 use std::cell::Cell;
 use std::num::NonZeroU32;
@@ -9,7 +11,7 @@ use std::rc::Rc;
 
 use frameguin_contract::{
     BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeCurrentLimit,
-    DeviceResult as Result, ExtenderState,
+    ChargeLimiter, DeviceResult as Result, ExtenderState,
 };
 
 use super::present;
@@ -88,6 +90,14 @@ impl<C: BatteryControl> Battery<C> {
 
     pub async fn extender(&self) -> Result<ExtenderState> {
         self.control.extender().await
+    }
+
+    /// Unclear on a battery that does not offer it.
+    pub async fn charge_limiter(&self) -> Result<ChargeLimiter> {
+        if !self.has(BatteryFeature::ChargeLimiter) {
+            return Ok(ChargeLimiter::Unclear);
+        }
+        self.control.charge_limiter().await
     }
 }
 

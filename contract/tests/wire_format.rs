@@ -5,9 +5,10 @@
 
 use frameguin_contract::{
     BatteryAlarm, BatteryCondition, BatteryFeature, BatteryInfo, BatteryState, Board,
-    ChargeCurrentLimit, ChargeFlow, ChassisFeature, ClickForce, DeckState, ExtenderStage,
-    ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedLevel, Sensor,
-    SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState, Thresholds, VENDOR,
+    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, DeckState,
+    ExtenderStage, ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedLevel,
+    Sensor, SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState, Thresholds,
+    VENDOR,
 };
 use zvariant::serialized::Context;
 use zvariant::{LE, Type, to_bytes};
@@ -85,6 +86,15 @@ fn battery_feature_names_are_kebab_case() {
         "charge-current-limit"
     );
     assert_eq!(wire_string(BatteryFeature::Extender), "extender");
+    assert_eq!(wire_string(BatteryFeature::ChargeLimiter), "charge-limiter");
+}
+
+#[test]
+fn charge_limiter_names_are_kebab_case() {
+    assert_eq!(wire_string(ChargeLimiter::Charger), "charger");
+    assert_eq!(wire_string(ChargeLimiter::ChargeSpeed), "charge-speed");
+    assert_eq!(wire_string(ChargeLimiter::Battery), "battery");
+    assert_eq!(wire_string(ChargeLimiter::Unclear), "unclear");
 }
 
 #[test]
