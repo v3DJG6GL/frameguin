@@ -46,7 +46,24 @@ fn on_open(standing: Standing, has_token: bool) -> Answer {
     }
 }
 
+/// GTK on X11 takes nothing from a token but the time some end in, so one from
+/// a Wayland host raises nothing there.
+fn can_raise(token: &str, on_wayland: bool) -> bool {
+    on_wayland || token.contains("_TIME")
+}
+
+fn usable<'a>(
+    window: &gtk::Window,
+    token: Option<&'a ActivationToken>,
+) -> Option<&'a ActivationToken> {
+    let on_wayland = gtk::prelude::RootExt::display(window)
+        .backend()
+        .is_wayland();
+    token.filter(|token| can_raise(token.as_str(), on_wayland))
+}
+
 pub(crate) fn icon_clicked(window: &gtk::Window, token: Option<&ActivationToken>) {
+    let token = usable(window, token);
     carry_out(
         window,
         on_icon_click(standing(window), token.is_some()),
@@ -56,6 +73,7 @@ pub(crate) fn icon_clicked(window: &gtk::Window, token: Option<&ActivationToken>
 
 /// For a click naming a window rather than the icon, which never hides it.
 pub(crate) fn open(window: &gtk::Window, token: Option<&ActivationToken>) {
+    let token = usable(window, token);
     carry_out(window, on_open(standing(window), token.is_some()), token);
 }
 
@@ -112,5 +130,12 @@ mod tests {
         assert_eq!(on_open(Standing::Behind, true), Answer::Present);
         assert_eq!(on_open(Standing::Hidden, false), Answer::Present);
         assert_eq!(on_open(Standing::Active, false), Answer::Present);
+    }
+
+    #[test]
+    fn a_wayland_token_raises_nothing_on_x11() {
+        assert!(can_raise("kwin-1", true));
+        assert!(!can_raise("kwin-1", false));
+        assert!(can_raise("gnome-shell-1_TIME123", false));
     }
 }
