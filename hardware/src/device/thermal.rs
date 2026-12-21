@@ -291,13 +291,16 @@ impl Fans {
         Ok(())
     }
 
-    /// Hands every fan back to the EC for now, keeping the curve: for a
-    /// tick that failed in a way nothing here could report.
+    /// Hands a followed curve's fans back to the EC for now, keeping the
+    /// curve: for a tick that failed in a way nothing here could report. A
+    /// setter may have ended the curve since that tick, and what it set
+    /// stands.
     pub fn hand_back(&self) -> DeviceResult<()> {
         let mut held = self.following();
-        if let Some(following) = held.as_mut() {
-            following.stepper.reset();
-        }
+        let Some(following) = held.as_mut() else {
+            return Ok(());
+        };
+        following.stepper.reset();
         self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))
     }
 
@@ -990,6 +993,16 @@ mod tests {
         assert_eq!(ready(thermal.fan_control()), Ok(control));
         thermal.fans().tick().unwrap();
         assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
+    }
+
+    #[test]
+    fn a_hand_back_leaves_a_fixed_duty_alone() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        vents.fan_writes();
+        thermal.fans().hand_back().unwrap();
+        assert_eq!(vents.fan_writes(), []);
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(30)));
     }
 
     #[test]
