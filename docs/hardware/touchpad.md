@@ -1,9 +1,8 @@
 # Haptic touchpad over HID
 
-The pad is reached over its own HID reports, through `framework_lib`, and
-not through the EC. The transport is `hardware/src/touchpad.rs`; the device
-and the mirror that answers for its two settings are
-`hardware/src/device/touchpad.rs`.
+The pad is reached over its own HID reports and not through the EC. The
+transport is `hardware/src/touchpad.rs`; the device and the mirror that
+answers for its two settings are `hardware/src/device/touchpad.rs`.
 
 Each section holds what `framework_lib`, the pad's descriptor or this code
 establishes, then under **Observed** what was read on a machine. Every
@@ -36,6 +35,12 @@ Every heading in the file appears here.
   is the HID vendor id. `Touchpad::detect` keys on it and the product id
   rather than on the board, so a haptic pad retrofitted into an older
   laptop is recognized.
+- The standard touchpad usage, page `0x0D` usage `0x05`, does not single
+  the pad out: a USB receiver for wireless mice and keyboards can declare a
+  touchpad collection too, with neither of the reports below.
+- `framework_lib`'s setters open the first device with that usage, whatever
+  its vendor. Consequence: `touchpad.rs` sends the settings' reports
+  itself, to the device with the pad's ids, looked up again for each write.
 - A register is read by sending `[0x43, address, 0x10, 0]` and then
   `GET_FEATURE` on `0x43`, whose last byte is the value.
 
@@ -45,6 +50,9 @@ Every heading in the file appears here.
 |---|---|
 | `fwupdmgr get-devices` | firmware version `0x1310` |
 | Laptop 16 (AMD Ryzen AI 300 Series), kernel log | `PIXA3854:00 093A:1343` on I²C |
+| Report descriptor of a USB receiver for wireless mice and keyboards | a collection with the touchpad usage, no report `0x08` or `0x09` |
+| `framework_lib`'s setters with that receiver connected | `Broken pipe` from the feature report ioctl, for both settings |
+| The same setters at a boot, before the receiver had enumerated | accepted |
 
 ## Settings
 
@@ -58,7 +66,7 @@ Every heading in the file appears here.
   knowable only from the `Mirror` the device keeps, declared
   `Lifetime::Permanent`.
 - `framework_lib` states the five steps are the pad's firmware, not the
-  descriptor's, and `set_haptic_intensity` refuses any other value.
+  descriptor's; its setter and `Touchpad` both refuse any other value.
 - The descriptor's intensity collection holds the Intensity usage alone,
   `0x0E`/`0x23`, logical 0 to 100 in 8 bits: nothing in it marks the steps.
 
