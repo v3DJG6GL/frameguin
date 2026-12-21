@@ -174,9 +174,11 @@ impl ksni::Tray for TrayIcon {
 }
 
 /// The symbolic icon by default, which the panel draws in its own text color.
+/// The full-color one goes by a name of its own, since Plasma shows a name's
+/// `-symbolic` sibling in its place wherever the theme has one.
 fn icon_name(colored: bool) -> String {
     if colored {
-        APP_ID.into()
+        format!("{APP_ID}-color")
     } else {
         format!("{APP_ID}-symbolic")
     }
@@ -541,8 +543,8 @@ mod tests {
     use crate::APP_ID;
 
     #[test]
-    fn the_colored_icon_is_the_app_icon_and_the_other_its_symbolic_one() {
-        assert_eq!(icon_name(true), APP_ID);
+    fn each_icon_is_named_apart_from_the_other() {
+        assert_eq!(icon_name(true), format!("{APP_ID}-color"));
         assert_eq!(icon_name(false), format!("{APP_ID}-symbolic"));
     }
 

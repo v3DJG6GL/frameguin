@@ -57,6 +57,9 @@ files=(
     644 "$data/$app_id.desktop"                "/usr/share/applications/$app_id.desktop"
     644 "$data/icons/$app_id.svg"              "/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
     644 "$data/icons/$app_id-symbolic.svg"     "/usr/share/icons/hicolor/symbolic/apps/$app_id-symbolic.svg"
+    # The app icon again for the tray, under a name with no -symbolic sibling
+    # for Plasma to swap it for.
+    644 "$data/icons/$app_id.svg"              "/usr/share/icons/hicolor/scalable/apps/$app_id-color.svg"
 )
 
 if [ "${1:-}" = "--uninstall" ]; then
