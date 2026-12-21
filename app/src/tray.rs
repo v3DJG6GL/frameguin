@@ -60,7 +60,9 @@ impl ActivationToken {
     }
 
     /// The one that came with the event being handled, so asked for only
-    /// inside its handler.
+    /// inside its handler. Read once, without the retry ksni suggests: the
+    /// handler runs on the one thread that would take in a late token, so
+    /// waiting here only holds it up.
     fn current() -> Option<Self> {
         ksni::current_xdg_activation_token().and_then(Self::new)
     }
