@@ -329,7 +329,6 @@ impl Group {
 
     pub(crate) fn connect(&self, ui: &Rc<Ui>, control: &Rc<Thermal>) {
         Self::follow_restore(ui);
-        // Only reachable while the combo sits on Fixed.
         connect_slider_writes(
             ui,
             control,
@@ -337,6 +336,11 @@ impl Group {
             scale_percent,
             |ui, control, percent| async move {
                 let group = &ui.fans;
+                // A debounced write can outlive the row: dropped once the
+                // combo has left Fixed.
+                if combo_position(group.combo.selected()) != Some(FIXED_ROW) {
+                    return;
+                }
                 if percent == 0 {
                     ui.guard.sync(|| group.scale.set_value(group.speed.get()));
                 }
@@ -362,7 +366,8 @@ impl Group {
                 let group = &ui.fans;
                 match pick {
                     FanPick::Send(setting) => {
-                        apply_fan_control(Sink::Window(&ui), &control, setting, Custom::Keep).await;
+                        apply_fan_control(Sink::Window(&ui), &control, setting, Custom::Rederive)
+                            .await;
                     }
                     FanPick::Fixed => {
                         let percent = scale_percent(group.scale.value());
