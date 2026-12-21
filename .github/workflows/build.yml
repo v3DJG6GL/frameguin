@@ -26,7 +26,7 @@ jobs:
           # have to change together.
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config \
-            libgtk-4-dev libadwaita-1-dev libudev-dev
+            libgtk-4-dev libadwaita-1-dev libudev-dev libglib2.0-dev-bin
           sudo apt-get install -y --no-install-recommends \
             desktop-file-utils shellcheck
 
