@@ -36,10 +36,10 @@ Two companion windows show what your machine is doing and what is inside it:
 ### Tray menu
 
 Everyday controls — charger and battery status, charge limit, charge speed, and
-the touchscreen — live in the tray menu. Clicking the icon shows the window, or
-hides it when it is the one in use. Closing the window hides it to the
-tray; **Quit** exits. Enable **Start at login** in Preferences to start directly
-in the tray.
+the touchscreen — live in the tray menu. Clicking the icon (double-clicking on
+GNOME) shows the window, or hides it when it is the one in use. Closing the
+window hides it to the tray; **Quit** exits. Enable **Start at login** in
+Preferences to start directly in the tray.
 
 <p align="center">
   <img src="docs/screenshots/tray.png" alt="The Frameguin tray menu: the charger and battery, the charge limit and charge speed, and the touchscreen" width="280">

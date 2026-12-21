@@ -269,9 +269,8 @@ it and the non-obvious constraints.
   in a slot beside the action, a token cannot outlive the click it came with
   and raise something else. Asked from one of the app's own windows it
   carries neither, GTK obtaining a token from the click there. `about.rs`
-  does not, and needs not:
-  only the window's menu opens it, so `main.rs` holding that entry leaves
-  nothing able to drift.
+  does not own its entry, and needs not: only the window's menu opens it, so
+  `main.rs` holding that entry leaves nothing able to drift.
 - Inside `hardware/`, the transport modules are drawn by how a control
   reaches the machine, so the filename answers which way; which module
   reaches the machine which way is the crate's own module doc, so a module
