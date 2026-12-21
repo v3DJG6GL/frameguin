@@ -83,7 +83,6 @@ impl Keeper {
     }
 
     async fn load(&self, from_icon: bool) -> Result<(), glib::Error> {
-        while self.ready.try_recv().is_ok() {}
         let service = self.bus.unique_name().unwrap_or_default();
         let file = ScriptFile::write(&script(
             &service,
@@ -95,6 +94,8 @@ impl Keeper {
         self.ask("unloadScript", &(APP_ID,).to_variant()).await?;
         self.ask("loadScript", &(&*path, APP_ID).to_variant())
             .await?;
+        // Whatever a script given up on still sent has arrived by now.
+        while self.ready.try_recv().is_ok() {}
         // Not the script's own `run`: its path carries a number KWin gives out
         // twice once a script loaded earlier is gone.
         self.ask("start", &().to_variant()).await?;
