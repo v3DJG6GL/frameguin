@@ -384,7 +384,10 @@ it and the non-obvious constraints.
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
   works. The fans' group re-reads too: a mode the EC never took reads as
-  fans held at a speed, or following a curve, while the EC drives them.
+  fans held at a speed, or following a curve, while the EC drives them. A
+  sleep makes the same claim wrong with no write and no map to re-read
+  after, so the setting is fed as well, and a fed one is left alone while
+  the combo, the slider or the question holds a choice of the user's.
   The curve editor is the exception to the widget carrying the choice: it
   edits a draft of its own, written only on Apply and dropped only once a
   write lands, and while a draft the fans do not follow is pending — the

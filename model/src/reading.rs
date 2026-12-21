@@ -14,9 +14,9 @@
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeFlow,
     ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide, ChassisControl,
-    ChassisFeature, ChassisState, DeckState, DeviceError, DeviceResult, ExtenderState, FanDuty,
-    PortState, PortsControl, PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature,
-    ThermalState, Thresholds, Throttle, UsbControl,
+    ChassisFeature, ChassisState, DeckState, DeviceError, DeviceResult, ExtenderState, FanControl,
+    FanDuty, PortState, PortsControl, PrivacyState, PrivacySwitchesControl, ThermalControl,
+    ThermalFeature, ThermalState, Thresholds, Throttle, UsbControl,
 };
 
 use crate::control::Controls;
@@ -67,6 +67,8 @@ impl Request {
     /// I2C transfers to the charger and the pack's gauge, only while the pack
     /// charges.
     pub const CHARGE_LIMITER: Self = Self(1 << 13);
+    /// No host command: the daemon answers what it holds the fans to.
+    pub const FAN_CONTROL: Self = Self(1 << 14);
 
     /// Every extra either asks for.
     #[must_use]
@@ -117,6 +119,7 @@ pub struct Reading {
     pub thresholds: Option<Vec<Thresholds>>,
     pub fan_duties: Option<Vec<FanDuty>>,
     pub throttle: Option<Throttle>,
+    pub fan_control: Option<FanControl>,
 }
 
 impl Reading {
@@ -147,6 +150,7 @@ pub enum Extra {
     FanDuty,
     Throttle,
     ChargeLimiter,
+    FanControl,
 }
 
 impl Extra {
@@ -171,6 +175,7 @@ impl Extra {
             Self::FanDuty => request.contains(Request::FAN_DUTY),
             Self::Throttle => request.contains(Request::THROTTLE),
             Self::ChargeLimiter => request.contains(Request::CHARGE_LIMITER),
+            Self::FanControl => request.contains(Request::FAN_CONTROL),
         }
     }
 }
@@ -292,6 +297,7 @@ async fn thermal_column<C: ThermalControl>(
     Option<Vec<Thresholds>>,
     Option<Vec<FanDuty>>,
     Option<Throttle>,
+    Option<FanControl>,
 ) {
     let thermal_control = controls.thermal.as_ref();
     let thermal = extras
@@ -321,7 +327,15 @@ async fn thermal_column<C: ThermalControl>(
                 .map(|t| t.throttle()),
         )
         .await;
-    (thermal, thresholds, fan_duties, throttle)
+    let fan_control = extras
+        .read(
+            Extra::FanControl,
+            thermal_control
+                .filter(|t| t.has(ThermalFeature::FanControl))
+                .map(|t| t.fan_control()),
+        )
+        .await;
+    (thermal, thresholds, fan_duties, throttle, fan_control)
 }
 
 /// Reads what `request` asks for, and hands back the extras that failed. A
@@ -370,7 +384,8 @@ where
                 .map(|l| l.side()),
         )
         .await;
-    let (thermal, thresholds, fan_duties, throttle) = thermal_column(&mut extras, controls).await;
+    let (thermal, thresholds, fan_duties, throttle, fan_control) =
+        thermal_column(&mut extras, controls).await;
     let reading = Reading {
         info,
         condition,
@@ -386,6 +401,7 @@ where
         thresholds,
         fan_duties,
         throttle,
+        fan_control,
     };
     (reading, extras.failures)
 }
@@ -394,7 +410,7 @@ where
 mod tests {
     use std::rc::Rc;
 
-    use frameguin_contract::{ChargeFlow, ChargeLimiter, DeviceError};
+    use frameguin_contract::{ChargeFlow, ChargeLimiter, DeviceError, FanControl};
 
     use super::{Extra, Request, read};
     use crate::control::Controls;
@@ -424,6 +440,7 @@ mod tests {
             Request::FAN_DUTY,
             Request::THROTTLE,
             Request::CHARGE_LIMITER,
+            Request::FAN_CONTROL,
         ];
         assert_eq!(empty.with(empty), empty);
         for request in requests {
@@ -448,7 +465,8 @@ mod tests {
             .with(Request::THERMAL)
             .with(Request::FAN_DUTY)
             .with(Request::THROTTLE)
-            .with(Request::CHARGE_LIMITER);
+            .with(Request::CHARGE_LIMITER)
+            .with(Request::FAN_CONTROL);
         let both = left.with(right);
         assert_eq!(right.with(left), both);
         assert!(both.contains(left));
@@ -594,6 +612,28 @@ mod tests {
         let (reading, _) = ready(read(&controls, Request::FAN_DUTY));
         assert_eq!(reading.fan_duties.unwrap()[0].percent, 45);
         assert!(reading.thermal.is_none());
+    }
+
+    #[test]
+    fn the_fan_setting_in_force_arrives_when_asked() {
+        let (machine, controls) = detected();
+        machine.fan_control.replace(FanControl::Fixed(60));
+        let (reading, _) = ready(read(&controls, Request::FAN_CONTROL));
+        assert_eq!(reading.fan_control, Some(FanControl::Fixed(60)));
+        assert!(reading.thermal.is_none());
+        machine.fan_control.replace(FanControl::Auto);
+        let (reading, _) = ready(read(&controls, Request::FAN_CONTROL));
+        assert_eq!(reading.fan_control, Some(FanControl::Auto));
+    }
+
+    #[test]
+    fn fans_that_cannot_be_set_are_not_asked_who_drives_them() {
+        let machine = Machine::new();
+        machine.fan_control_offered.set(false);
+        let controls = ready(Controls::detect(&machine)).unwrap();
+        let (reading, failures) = ready(read(&controls, Request::FAN_CONTROL));
+        assert!(reading.fan_control.is_none());
+        assert!(failures.is_empty());
     }
 
     #[test]

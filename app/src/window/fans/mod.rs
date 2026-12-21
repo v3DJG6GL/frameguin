@@ -144,6 +144,9 @@ pub(crate) struct Group {
     /// Where a declined pick puts the combo back: its position after the
     /// last successful reading.
     shown: Cell<u32>,
+    /// The setting last shown, None once a draft held another off, so the
+    /// first reading after the draft is shown whatever it says.
+    setting: RefCell<Option<FanControl>>,
     scale: gtk::Scale,
     editor: CurveEditor,
     /// The user's own curve, last read or applied, which the editor starts
@@ -194,6 +197,7 @@ impl Group {
             widget,
             combo,
             shown: Cell::new(gtk::INVALID_LIST_POSITION),
+            setting: RefCell::default(),
             scale,
             editor,
             custom: RefCell::default(),
@@ -235,16 +239,21 @@ impl Group {
         }
     }
 
-    /// Subscribes the cooling state and the curve's temperature marker to
-    /// the reading.
+    /// Subscribes the cooling state, the setting and the curve's temperature
+    /// marker to the reading.
     pub(crate) fn watch(&self, ui: &Rc<Ui>) {
         let row_ui = ui.clone();
-        let request = Request::THERMAL.with(Request::FAN_DUTY);
+        let request = Request::THERMAL
+            .with(Request::FAN_DUTY)
+            .with(Request::FAN_CONTROL);
         show_while_mapped(&ui.feed, &self.state, request, move |reading| {
             let group = &row_ui.fans;
             group
                 .cooling
                 .show(reading, group.listened.borrow().as_deref());
+            if let Some(setting) = &reading.fan_control {
+                group.follow(&row_ui, setting);
+            }
         });
         self.editor.watch(&ui.feed);
     }
@@ -259,21 +268,51 @@ impl Group {
         self.editor.discard();
     }
 
+    /// Shows a setting that changed with no write from here, as a sleep that
+    /// hands the fans back under an open window leaves it. Waits for a later
+    /// reading while the user is choosing another.
+    fn follow(&self, ui: &Ui, setting: &FanControl) {
+        if self.setting.borrow().as_ref() != Some(setting) && !self.choosing() {
+            self.show(ui, setting, Custom::Rederive);
+        }
+    }
+
+    /// Whether the combo or the slider is away from where a reading put it,
+    /// its write or the question before that still to come, or the slider is
+    /// pressed.
+    fn choosing(&self) -> bool {
+        self.combo.selected() != self.resting()
+            || scale_percent(self.scale.value()) != self.speed.get().percent()
+            || self.scale.state_flags().contains(gtk::StateFlags::ACTIVE)
+    }
+
+    /// Where the combo sits with nothing being chosen.
+    fn resting(&self) -> u32 {
+        if self.editor.pending() {
+            custom_position()
+        } else {
+            self.shown.get()
+        }
+    }
+
     /// Moves the widgets onto the setting without their handlers writing it
     /// back, and makes them usable — a row is only ever filled from a read
     /// that succeeded. A draft of the user's not yet applied outlasts any
     /// reading, so it holds the combo on the Custom row and the editor as it
     /// is.
     fn show(&self, ui: &Ui, setting: &FanControl, custom: Custom) {
-        self.unkept.set(unkept_label(setting));
-        self.describe_unkept();
         ui.guard.sync_unasked(&self.combo, || {
+            self.unkept.set(unkept_label(setting));
+            self.describe_unkept();
             self.speed.set(self.speed.get().after(setting));
             self.show_speed(self.speed.get().percent());
             self.scale.set_sensitive(true);
             self.combo.set_sensitive(true);
             if self.editor.pending() {
                 self.combo.set_selected(custom_position());
+                if self.setting.borrow().as_ref() != Some(setting) {
+                    self.setting.take();
+                }
                 return;
             }
             select_row(&self.combo, |selected| {
@@ -288,6 +327,7 @@ impl Group {
             }
             self.editor.show_in_force(in_force);
             self.shown.set(self.combo.selected());
+            self.setting.replace(Some(setting.clone()));
         });
     }
 
@@ -386,12 +426,7 @@ impl Group {
                             apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep)
                                 .await;
                         } else {
-                            let back = if group.editor.pending() {
-                                custom_position()
-                            } else {
-                                group.shown.get()
-                            };
-                            ui.guard.sync(|| group.combo.set_selected(back));
+                            ui.guard.sync(|| group.combo.set_selected(group.resting()));
                             group.reload(&ui, &control).await;
                         }
                     }
@@ -485,6 +520,12 @@ pub(crate) async fn apply_fan_control(
     setting: FanControl,
     custom: Custom,
 ) -> bool {
+    // Held past the read below as well, so no reading of the feed's is shown
+    // between the write and what it did.
+    let _writing = match sink {
+        Sink::Window(ui) => Some(ui.feed.writing()),
+        Sink::Tray { .. } => None,
+    };
     let (written, custom) = match control.set_fan_control(&setting).await {
         Ok(()) => {
             if let Sink::Window(ui) = sink {
