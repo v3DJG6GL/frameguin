@@ -278,10 +278,6 @@ impl Drawing {
         self.draft.borrow().curve.clone()
     }
 
-    fn owned(&self) -> bool {
-        self.draft.borrow().owned
-    }
-
     /// Puts `curve` in place of the draft, `owned` saying whether it is the
     /// user's.
     fn set(&self, curve: FanCurve, owned: bool) {
@@ -581,6 +577,25 @@ struct Baseline {
     base: FanCurve,
 }
 
+impl Baseline {
+    /// Whether `draft` is the user's and one the fans do not follow.
+    fn pending(&self, draft: &Draft) -> bool {
+        draft.owned && self.in_force.as_ref() != Some(&draft.curve)
+    }
+
+    /// Records what a reading found the fans following, and with it that
+    /// `draft`, which was not pending, holds nothing of the user's: a draft
+    /// edited back to the curve in force would otherwise turn pending as
+    /// that curve goes.
+    fn found(&mut self, in_force: Option<&FanCurve>, draft: &mut Draft) {
+        if let Some(curve) = in_force {
+            self.base = curve.clone();
+        }
+        self.in_force = in_force.cloned();
+        draft.owned = false;
+    }
+}
+
 /// The editor's row: the readout and the help over the drawing, and under
 /// it the summary beside Apply and Reset, those shown while the draft
 /// differs from the curve in force.
@@ -701,8 +716,7 @@ impl CurveEditor {
     /// Whether the draft is the user's and one the fans do not follow, which
     /// no reading may overwrite.
     pub(super) fn pending(&self) -> bool {
-        self.drawing.owned()
-            && self.baseline.borrow().in_force.as_ref() != Some(&self.drawing.curve())
+        self.baseline.borrow().pending(&self.drawing.draft.borrow())
     }
 
     /// Starts a draft from `curve`, which Reset then puts back, for the combo
@@ -719,13 +733,9 @@ impl CurveEditor {
     /// Records the user's curve the fans follow, None where they follow
     /// none, and draws it. Not for a pending draft, which it would replace.
     pub(super) fn show_in_force(&self, curve: Option<FanCurve>) {
-        {
-            let mut baseline = self.baseline.borrow_mut();
-            if let Some(curve) = &curve {
-                baseline.base = curve.clone();
-            }
-            baseline.in_force.clone_from(&curve);
-        }
+        self.baseline
+            .borrow_mut()
+            .found(curve.as_ref(), &mut self.drawing.draft.borrow_mut());
         match curve {
             Some(curve) => self.drawing.set(curve, false),
             None => self.drawing.changed(),
@@ -930,7 +940,7 @@ mod tests {
     use frameguin_contract::{CurvePoint, FanCurve};
     use gtk4::gdk::Key;
 
-    use super::{Draft, Step, axis_from, step};
+    use super::{Baseline, Draft, Step, axis_from, step};
 
     fn at(celsius: u8, percent: u8) -> CurvePoint {
         CurvePoint { celsius, percent }
@@ -998,6 +1008,22 @@ mod tests {
         step(&mut edited, Key::Right, false);
         assert_eq!(step(&mut edited, Key::Delete, false), Step::Selected);
         assert_eq!(step(&mut edited, Key::a, false), Step::Ignored);
+    }
+
+    #[test]
+    fn a_draft_edited_back_to_the_curve_in_force_stays_settled_as_that_curve_goes() {
+        let mut edited = draft(&[(40, 0), (80, 100)], Some(0));
+        let mut baseline = Baseline {
+            in_force: Some(edited.curve.clone()),
+            base: edited.curve.clone(),
+        };
+        edited.owned = true;
+        step(&mut edited, Key::Right, true);
+        assert!(baseline.pending(&edited));
+        step(&mut edited, Key::Left, true);
+        assert!(!baseline.pending(&edited));
+        baseline.found(None, &mut edited);
+        assert!(!baseline.pending(&edited));
     }
 
     #[test]
