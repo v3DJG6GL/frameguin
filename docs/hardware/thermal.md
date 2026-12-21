@@ -242,6 +242,8 @@ pick different sensors.
   asks for the top of the curve.
 - With no sensor that counts reading, the fans go back to the EC's logic
   until one reads, the EC's curve being safer than a duty held blind.
+- A tick whose read or write the EC refuses hands every fan back too, and
+  the next one tries again.
 - The daemon writes every fan every two seconds while a curve is followed,
   and the write is what takes the fans back after the EC
   [handed them back](#persistence).

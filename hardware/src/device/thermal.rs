@@ -238,7 +238,7 @@ impl Fans {
             Some(following) if following.paused_until.is_some_and(|until| now < until) => Ok(()),
             Some(following) => {
                 following.paused_until = None;
-                self.0.follow(following)
+                self.0.follow_or_hand_back(following)
             }
             None => Ok(()),
         }
@@ -272,7 +272,7 @@ impl Fans {
         match held.as_mut() {
             Some(following) if following.paused_until.is_some() => {
                 following.paused_until = None;
-                self.0.follow(following)
+                self.0.follow_or_hand_back(following)
             }
             _ => Ok(()),
         }
@@ -324,39 +324,20 @@ impl Fans {
                 "the fans have been handed back for the daemon's exit".into(),
             ));
         }
-        match control {
-            // Always written: the fans may have been taken by something
-            // other than this device, which no record here would show.
-            FanControl::Auto => {
-                driver
-                    .fixed
-                    .clear(|| driver.each_fan(|fan| driver.ec.set_fan_auto(fan)))?;
-                *held = None;
+        let outcome = driver.take(&mut held, control);
+        if outcome.is_err() {
+            // Some fans may have taken the write another refused, so the
+            // record is asserted again rather than left to disagree with
+            // them. A curve still held takes the fans back on its next tick.
+            if let Some(following) = held.as_mut() {
+                following.stepper.reset();
             }
-            FanControl::Fixed(percent) => {
-                if held.is_none() && driver.fixed.current() == Some(*percent) {
-                    return Ok(());
-                }
-                driver.fixed.record(*percent, || {
-                    driver.each_fan(|fan| driver.ec.set_fan_duty(fan, *percent))
-                })?;
-                *held = None;
-            }
-            FanControl::Curve(curve) => {
-                if let Some(following) = held.as_mut().filter(|held| held.curve == *curve) {
-                    following.paused_until = None;
-                    return driver.fixed.clear(|| driver.follow(following));
-                }
-                let mut following = Following {
-                    curve: curve.clone(),
-                    stepper: CurveStepper::default(),
-                    paused_until: None,
-                };
-                driver.fixed.clear(|| driver.follow(&mut following))?;
-                *held = Some(following);
-            }
+            let _ = match driver.fixed.current() {
+                Some(percent) => driver.each_fan(|fan| driver.ec.set_fan_duty(fan, percent)),
+                None => driver.each_fan(|fan| driver.ec.set_fan_auto(fan)),
+            };
         }
-        Ok(())
+        outcome
     }
 }
 
@@ -371,17 +352,57 @@ impl Driver {
             .fold(Ok(()), Result::and)
     }
 
-    fn follow(&self, following: &mut Following) -> DeviceResult<()> {
-        let state = match read_state(self.ec.as_ref(), &self.layout) {
-            Ok(state) => state,
-            Err(e) => {
-                // The duty last written would otherwise hold for as long as
-                // the memmap stays silent.
-                following.stepper.reset();
-                let _ = self.each_fan(|fan| self.ec.set_fan_auto(fan));
-                return Err(e);
+    /// Moves the fans to `control`, and `held` and the record with them once
+    /// every fan has taken it.
+    fn take(&self, held: &mut Option<Following>, control: &FanControl) -> DeviceResult<()> {
+        match control {
+            // Always written: the fans may have been taken by something
+            // other than this device, which no record here would show.
+            FanControl::Auto => {
+                self.fixed
+                    .clear(|| self.each_fan(|fan| self.ec.set_fan_auto(fan)))?;
+                *held = None;
             }
-        };
+            FanControl::Fixed(percent) => {
+                if held.is_none() && self.fixed.current() == Some(*percent) {
+                    return Ok(());
+                }
+                self.fixed.record(*percent, || {
+                    self.each_fan(|fan| self.ec.set_fan_duty(fan, *percent))
+                })?;
+                *held = None;
+            }
+            FanControl::Curve(curve) => {
+                if let Some(following) = held.as_mut().filter(|held| held.curve == *curve) {
+                    following.paused_until = None;
+                    return self.fixed.clear(|| self.follow(following));
+                }
+                let mut following = Following {
+                    curve: curve.clone(),
+                    stepper: CurveStepper::default(),
+                    paused_until: None,
+                };
+                self.fixed.clear(|| self.follow(&mut following))?;
+                *held = Some(following);
+            }
+        }
+        Ok(())
+    }
+
+    /// A step along a curve already followed, which gives the fans to the
+    /// EC where it cannot be made: the duty last written would otherwise
+    /// hold for as long as the EC refuses.
+    fn follow_or_hand_back(&self, following: &mut Following) -> DeviceResult<()> {
+        let outcome = self.follow(following);
+        if outcome.is_err() {
+            following.stepper.reset();
+            let _ = self.each_fan(|fan| self.ec.set_fan_auto(fan));
+        }
+        outcome
+    }
+
+    fn follow(&self, following: &mut Following) -> DeviceResult<()> {
+        let state = read_state(self.ec.as_ref(), &self.layout)?;
         let Some(kelvin) = curve_input(&state, &self.thresholds) else {
             // With nothing to steer by, the EC's own curve is safer than a
             // duty held blind.
@@ -793,6 +814,79 @@ mod tests {
         assert!(ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).is_err());
         assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
         assert!(!thermal.fans().curve_active());
+    }
+
+    #[test]
+    fn a_curve_that_cannot_be_read_for_leaves_the_fixed_duty_in_force() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(FanControl::Fixed(30))).unwrap();
+        vents.fan_writes();
+        vents.refusing.store(true, Ordering::Relaxed);
+        assert!(ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).is_err());
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 30)]);
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(30)));
+        assert!(!thermal.fans().curve_active());
+    }
+
+    #[test]
+    fn a_duty_one_fan_refuses_leaves_no_fan_at_it() {
+        let (thermal, vents) = over(two_fans());
+        *vents.refuses.lock().unwrap() = |write| *write == FanWrite::Duty(1, 20);
+        assert!(ready(thermal.set_fan_control(FanControl::Fixed(20))).is_err());
+        assert_eq!(
+            vents.fan_writes(),
+            [FanWrite::Duty(0, 20), FanWrite::Auto(0), FanWrite::Auto(1)]
+        );
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Auto));
+    }
+
+    #[test]
+    fn auto_one_fan_refuses_puts_every_fan_back_to_the_duty_recorded() {
+        let (thermal, vents) = over(two_fans());
+        ready(thermal.set_fan_control(FanControl::Fixed(60))).unwrap();
+        vents.fan_writes();
+        *vents.refuses.lock().unwrap() = |write| *write == FanWrite::Auto(1);
+        assert!(ready(thermal.set_fan_control(FanControl::Auto)).is_err());
+        assert_eq!(
+            vents.fan_writes(),
+            [
+                FanWrite::Auto(0),
+                FanWrite::Duty(0, 60),
+                FanWrite::Duty(1, 60)
+            ]
+        );
+        assert_eq!(ready(thermal.fan_control()), Ok(FanControl::Fixed(60)));
+    }
+
+    #[test]
+    fn a_refused_change_from_a_curve_lets_it_take_its_duty_at_once_after() {
+        let (thermal, vents) = over(two_fans());
+        let control = curve(&[(40, 0), (80, 100)]);
+        ready(thermal.set_fan_control(control.clone())).unwrap();
+        vents.sensors.lock().unwrap()[0] = 120;
+        *vents.refuses.lock().unwrap() = |write| *write == FanWrite::Duty(1, 20);
+        assert!(ready(thermal.set_fan_control(FanControl::Fixed(20))).is_err());
+        assert_eq!(ready(thermal.fan_control()), Ok(control));
+        vents.fan_writes();
+        thermal.fans().tick().unwrap();
+        assert_eq!(
+            vents.fan_writes(),
+            [FanWrite::Duty(0, 18), FanWrite::Duty(1, 18)]
+        );
+    }
+
+    #[test]
+    fn a_refused_duty_hands_a_curves_fans_back_until_it_is_taken() {
+        let (thermal, vents) = over(Vents::default());
+        ready(thermal.set_fan_control(curve(&[(40, 0), (80, 100)]))).unwrap();
+        vents.fan_writes();
+        *vents.refuses.lock().unwrap() = |write| matches!(write, FanWrite::Duty(..));
+        assert!(thermal.fans().tick().is_err());
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(thermal.fans().curve_active());
+        *vents.refuses.lock().unwrap() = |_| false;
+        thermal.fans().tick().unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Duty(0, 68)]);
     }
 
     #[test]
