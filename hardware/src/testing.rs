@@ -372,13 +372,29 @@ impl PowerLedEc for LedEc {
     }
 }
 
+/// Which writes the kernel turns down, moved under a device that already
+/// has the [`Leds`].
+#[derive(Default)]
+pub struct Refusals {
+    pub darken: AtomicBool,
+    pub flash: AtomicBool,
+    pub release: AtomicBool,
+}
+
+fn refused(refusal: &AtomicBool) -> DeviceResult<()> {
+    if refusal.load(Ordering::Relaxed) {
+        return Err(DeviceError::Failed("trigger: permission denied".into()));
+    }
+    Ok(())
+}
+
 /// A LED class with one node, or none, keeping the kernel's account of
 /// whether the LED is held dark or held lit.
 pub struct Leds {
     pub controllable: bool,
     pub dark: Mutex<bool>,
     pub lit: Mutex<bool>,
-    pub refusing_release: bool,
+    pub refusing: Arc<Refusals>,
     pub log: Log,
 }
 
@@ -388,7 +404,7 @@ impl Default for Leds {
             controllable: true,
             dark: Mutex::new(false),
             lit: Mutex::new(false),
-            refusing_release: false,
+            refusing: Arc::default(),
             log: Log::default(),
         }
     }
@@ -413,6 +429,7 @@ impl LedClass for Leds {
                 "the kernel has no node to hold this LED with".into(),
             ));
         }
+        refused(&self.refusing.darken)?;
         *self.dark.lock().unwrap() = true;
         *self.lit.lock().unwrap() = false;
         self.log.lock().unwrap().push("darken".into());
@@ -425,6 +442,7 @@ impl LedClass for Leds {
                 "the kernel has no node to hold this LED with".into(),
             ));
         }
+        refused(&self.refusing.flash)?;
         *self.dark.lock().unwrap() = !lit;
         *self.lit.lock().unwrap() = lit;
         let phase = if lit { "lit" } else { "dark" };
@@ -436,9 +454,7 @@ impl LedClass for Leds {
         if !self.held_dark() {
             return Ok(());
         }
-        if self.refusing_release {
-            return Err(DeviceError::Failed("trigger: permission denied".into()));
-        }
+        refused(&self.refusing.release)?;
         *self.dark.lock().unwrap() = false;
         self.log.lock().unwrap().push("release".into());
         Ok(())

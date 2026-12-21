@@ -131,11 +131,16 @@ impl Lead {
             .map_or_else(|| self.leds.held_dark(), |holder| holder == Holder::Dark)
     }
 
+    /// The holder is kept through a refusal: without it the LED a refused
+    /// release left dark reads as the user's Off, and nothing hands it back
+    /// later.
     fn hand_back(&self, blinking: &mut Blinking) -> DeviceResult<()> {
-        let Some(holder) = blinking.holder.take() else {
+        let Some(holder) = blinking.holder else {
             return Ok(());
         };
-        self.give_back(holder)
+        self.give_back(holder)?;
+        blinking.holder = None;
+        Ok(())
     }
 
     fn give_back(&self, holder: Holder) -> DeviceResult<()> {
@@ -148,18 +153,19 @@ impl Lead {
     }
 
     /// A blink cut off by the daemon dying left the LED held; a reboot since
-    /// has handed it back already.
-    fn recover(&self) {
-        let Some(holder) = self.record.current() else {
-            return;
-        };
+    /// has handed it back already. Answers who the LED is still owed to
+    /// where the kernel refused the hand-back.
+    fn recover(&self) -> Option<Holder> {
+        let holder = self.record.current()?;
         if !self.leds.held() {
             self.record.set(None);
-            return;
+            return None;
         }
         if let Err(e) = self.give_back(holder) {
             eprintln!("could not hand back the power LED a blink left held: {e}");
+            return Some(holder);
         }
+        None
     }
 
     fn may_start(blinking: &Blinking, now: Instant) -> bool {
@@ -221,14 +227,14 @@ impl PowerLed {
             .then_some(PowerLedFeature::FingerprintBlink)
             .into_iter()
             .collect();
-        let lead = Lead {
+        let mut lead = Lead {
             leds,
             writing: Mutex::new(Blinking::default()),
             enabled: mirrors.setting(KEY_FINGERPRINT_BLINK),
             record: mirrors.setting(KEY_BLINKING),
             woken: OnceLock::new(),
         };
-        lead.recover();
+        lead.writing.get_mut().holder = lead.recover();
         Self {
             ec,
             levels,
@@ -299,7 +305,8 @@ impl Blink {
     /// either tells the schedule its run is over. With the switch off
     /// nothing runs, and the schedule is told so a wait still open when it
     /// comes back on is blinked for. A write the kernel refuses ends the
-    /// run and hands the LED back.
+    /// run and hands the LED back; a hand-back it refuses is tried again on
+    /// each call that finds no run going.
     pub fn follow(&self, schedule: &mut Schedule, now: Instant) -> DeviceResult<()> {
         let lead = &self.0;
         let mut blinking = lead.writing.lock_blocking();
@@ -313,7 +320,11 @@ impl Blink {
                     lead.start(&mut blinking);
                     Ok(())
                 }
-                Due::Phase(lit) if blinking.holder.is_some() => lead.leds.flash(lit),
+                // A sleep or an exit whose hand-back was refused still has a
+                // holder.
+                Due::Phase(lit) if blinking.holder.is_some() && Lead::may_start(&blinking, now) => {
+                    lead.leds.flash(lit)
+                }
                 Due::Start | Due::Phase(_) => {
                     schedule.interrupted();
                     Ok(())
@@ -325,6 +336,9 @@ impl Blink {
                 let _ = lead.hand_back(&mut blinking);
                 return Err(e);
             }
+        }
+        if schedule.next().is_none() {
+            return lead.hand_back(&mut blinking);
         }
         Ok(())
     }
@@ -402,9 +416,11 @@ impl PowerLedControl for PowerLed {
         }
         let mut blinking = self.lead.writing.lock().await;
         let wanted = if level == PowerLedLevel::Off {
-            // A blink's own hand-back would light the LED on the way.
-            blinking.holder = None;
+            // A blink's own hand-back would light the LED on the way. Its
+            // holder goes only once the LED is dark, a refused Off leaving
+            // the blink running.
             self.lead.leds.darken()?;
+            blinking.holder = None;
             self.lead.record.set(None);
             None
         } else {
@@ -458,7 +474,7 @@ impl PowerLedControl for PowerLed {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
@@ -468,7 +484,7 @@ mod tests {
     use crate::blink::{CAP, Event, PHASE, Schedule};
     use crate::mirror::Mirrors;
     use crate::state::Store;
-    use crate::testing::{LedEc, Leds, Log, Memory, mirrors, ready, writes};
+    use crate::testing::{LedEc, Leds, Log, Memory, Refusals, mirrors, ready, writes};
 
     enum Refusing {
         Neither,
@@ -498,6 +514,7 @@ mod tests {
 
     struct Bench {
         led: PowerLed,
+        refusing: Arc<Refusals>,
         log: Log,
     }
 
@@ -518,15 +535,20 @@ mod tests {
             log: log.clone(),
             ..LedEc::default()
         });
+        let refusing = Arc::new(Refusals {
+            release: AtomicBool::new(matches!(machine.refusing, Refusing::Kernel)),
+            ..Refusals::default()
+        });
         let leds = Box::new(Leds {
             controllable: machine.node,
-            refusing_release: matches!(machine.refusing, Refusing::Kernel),
+            refusing: refusing.clone(),
             lit: Mutex::new(lit),
             log: log.clone(),
             ..Leds::default()
         });
         Bench {
             led: PowerLed::new(ec, leds, machine.reader, mirrors),
+            refusing,
             log,
         }
     }
@@ -544,6 +566,14 @@ mod tests {
             path: "/net/reactivated/Fprint/Device/0".into(),
             finger_needed: None,
             finger_present: Some(true),
+        }
+    }
+
+    fn lifted() -> Event {
+        Event::Reader {
+            path: "/net/reactivated/Fprint/Device/0".into(),
+            finger_needed: None,
+            finger_present: Some(false),
         }
     }
 
@@ -576,7 +606,7 @@ mod tests {
     fn the_switch_is_kept_across_a_restart_and_starts_off() {
         let store = Arc::new(Memory::default());
         let mirrors = mirrors(&store, None, None);
-        let Bench { led, log } = over_mirrors(&FULL, &mirrors);
+        let Bench { led, log, .. } = over_mirrors(&FULL, &mirrors);
         assert_eq!(ready(led.fingerprint_blink()), Ok(false));
         ready(led.set_fingerprint_blink(true)).unwrap();
         let Bench { led, .. } = over_mirrors(&FULL, &mirrors);
@@ -600,7 +630,7 @@ mod tests {
 
     #[test]
     fn nothing_blinks_with_the_switch_off() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
         led.blink().follow(&mut schedule, Instant::now()).unwrap();
@@ -610,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_waiting_finger_blinks_the_led_and_a_touch_hands_it_back_to_the_ec() {
-        let (Bench { led, log }, store) = switched_on(&FULL);
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -628,7 +658,7 @@ mod tests {
 
     #[test]
     fn a_blink_over_the_users_off_leaves_it_dark_after() {
-        let (Bench { led, log }, store) = switched_on(&FULL);
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
@@ -644,7 +674,7 @@ mod tests {
 
     #[test]
     fn a_level_written_during_a_blink_ends_it_for_that_wait() {
-        let (Bench { led, log }, store) = switched_on(&FULL);
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -659,7 +689,7 @@ mod tests {
 
     #[test]
     fn off_asked_during_a_blink_darkens_without_lighting_on_the_way() {
-        let (Bench { led, log }, store) = switched_on(&FULL);
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
         led.blink().follow(&mut schedule, Instant::now()).unwrap();
@@ -671,7 +701,7 @@ mod tests {
 
     #[test]
     fn the_switch_turned_off_mid_blink_hands_the_led_back() {
-        let (Bench { led, log }, _) = switched_on(&FULL);
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -684,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_wait_begun_with_the_switch_off_blinks_once_it_is_on() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -696,7 +726,7 @@ mod tests {
 
     #[test]
     fn the_switch_off_and_on_again_within_a_wait_blinks_again() {
-        let (Bench { led, log }, store) = switched_on(&FULL);
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -711,7 +741,7 @@ mod tests {
 
     #[test]
     fn a_wait_the_cap_ended_is_not_blinked_again_for_the_switch() {
-        let (Bench { led, log }, _) = switched_on(&FULL);
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -739,7 +769,7 @@ mod tests {
 
     #[test]
     fn a_sleep_hands_the_led_back_and_no_blink_starts_until_the_resume() {
-        let (Bench { led, log }, _) = switched_on(&FULL);
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -759,7 +789,7 @@ mod tests {
 
     #[test]
     fn a_stopped_blink_hands_the_led_back_and_starts_no_other() {
-        let (Bench { led, log }, _) = switched_on(&FULL);
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
         let mut schedule = Schedule::default();
         schedule.hear(waiting());
@@ -779,7 +809,7 @@ mod tests {
         assert_eq!(writes(&log), ["darken", "release"]);
         assert_eq!(store.get(KEY_BLINKING), None);
         store.set(KEY_BLINKING, Some("dark".into()));
-        let Bench { led, log } = over_leds(&FULL, &mirrors(&store, None, None), true);
+        let Bench { led, log, .. } = over_leds(&FULL, &mirrors(&store, None, None), true);
         assert_eq!(writes(&log), ["darken"]);
         assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::Off)));
     }
@@ -788,10 +818,124 @@ mod tests {
     fn a_blink_record_outlived_by_a_reboot_is_dropped_untouched() {
         let store = Arc::new(Memory::default());
         store.set(KEY_BLINKING, Some("dark".into()));
-        let Bench { led, log } = over_mirrors(&FULL, &mirrors(&store, None, None));
+        let Bench { led, log, .. } = over_mirrors(&FULL, &mirrors(&store, None, None));
         assert!(writes(&log).is_empty());
         assert_eq!(store.get(KEY_BLINKING), None);
         assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::High)));
+    }
+
+    #[test]
+    fn a_hand_back_the_kernel_refuses_keeps_the_led_the_ecs() {
+        let (Bench { led, log, .. }, store) = switched_on(&Machine {
+            refusing: Refusing::Kernel,
+            ..FULL
+        });
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        schedule.hear(touched());
+        assert!(blink.follow(&mut schedule, t0 + PHASE).is_err());
+        assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::High)));
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+        schedule.hear(lifted());
+        blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
+        assert_eq!(writes(&log).last().map(String::as_str), Some("lit"));
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+    }
+
+    #[test]
+    fn a_refused_hand_back_is_made_by_the_next_look_with_nothing_due() {
+        let (
+            Bench {
+                led, refusing, log, ..
+            },
+            store,
+        ) = switched_on(&Machine {
+            refusing: Refusing::Kernel,
+            ..FULL
+        });
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        schedule.hear(touched());
+        assert!(blink.follow(&mut schedule, t0 + PHASE).is_err());
+        refusing.release.store(false, Ordering::Relaxed);
+        blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
+        assert_eq!(writes(&log).last().map(String::as_str), Some("release"));
+        assert_eq!(store.get(KEY_BLINKING), None);
+        let made = writes(&log);
+        blink.follow(&mut schedule, t0 + PHASE * 3).unwrap();
+        assert_eq!(writes(&log), made);
+    }
+
+    #[test]
+    fn a_sleep_or_a_stop_the_kernel_refuses_ends_the_blink_all_the_same() {
+        for stopped in [false, true] {
+            let (Bench { led, log, .. }, _) = switched_on(&Machine {
+                refusing: Refusing::Kernel,
+                ..FULL
+            });
+            let (blink, t0) = (led.blink(), Instant::now());
+            let mut schedule = Schedule::default();
+            schedule.hear(waiting());
+            blink.follow(&mut schedule, t0).unwrap();
+            let handed_back = if stopped {
+                blink.stop()
+            } else {
+                ready(blink.suspend_at(t0))
+            };
+            assert!(handed_back.is_err());
+            assert!(blink.follow(&mut schedule, t0 + PHASE).is_err());
+            assert_eq!(writes(&log), ["lit", "darken", "darken"]);
+        }
+    }
+
+    #[test]
+    fn an_off_the_kernel_refuses_leaves_the_blink_running() {
+        let (
+            Bench {
+                led, refusing, log, ..
+            },
+            store,
+        ) = switched_on(&FULL);
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        refusing.darken.store(true, Ordering::Relaxed);
+        assert!(ready(led.set_level(PowerLedLevel::Off)).is_err());
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+        assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::High)));
+        blink.follow(&mut schedule, t0 + PHASE).unwrap();
+        assert_eq!(writes(&log), ["lit", "dark"]);
+    }
+
+    #[test]
+    fn a_crash_the_next_start_cannot_hand_back_never_reads_as_off() {
+        let store = Arc::new(Memory::default());
+        store.set(KEY_BLINKING, Some("ec".into()));
+        let refusing = Machine {
+            refusing: Refusing::Kernel,
+            ..FULL
+        };
+        let Bench {
+            led, refusing, log, ..
+        } = over_leds(&refusing, &mirrors(&store, None, None), true);
+        assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::High)));
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+        ready(led.set_fingerprint_blink(true)).unwrap();
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+        refusing.release.store(false, Ordering::Relaxed);
+        schedule.hear(touched());
+        blink.follow(&mut schedule, t0 + PHASE).unwrap();
+        assert_eq!(writes(&log), ["darken", "lit", "darken", "release"]);
+        assert_eq!(store.get(KEY_BLINKING), None);
     }
 
     #[test]
@@ -806,20 +950,22 @@ mod tests {
             Some(Brightness::Level(PowerLedLevel::Low))
         );
         ready(first.led.set_brightness(20)).unwrap();
-        let Bench { led, log } = over_mirrors(&FULL, &mirrors);
+        let Bench { led, log, .. } = over_mirrors(&FULL, &mirrors);
         ready(led.restore()).unwrap();
         assert_eq!(writes(&log), ["percent 20"]);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
-        let Bench { led, log } = over_mirrors(&FULL, &mirrors);
+        let Bench { led, log, .. } = over_mirrors(&FULL, &mirrors);
         ready(led.restore()).unwrap();
         assert!(writes(&log).is_empty());
     }
 
     #[test]
     fn nothing_is_written_back_where_nothing_was_asked() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Low)).unwrap();
-        let Bench { led, log: fresh } = over(&FULL);
+        let Bench {
+            led, log: fresh, ..
+        } = over(&FULL);
         ready(led.restore()).unwrap();
         assert!(writes(&fresh).is_empty());
         assert_eq!(writes(&log), ["level Low"]);
@@ -875,7 +1021,7 @@ mod tests {
 
     #[test]
     fn off_darkens_through_the_kernel() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
         assert_eq!(writes(&log), ["darken"]);
         assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::Off)));
@@ -885,7 +1031,7 @@ mod tests {
     /// the new level rather than flashing the old one.
     #[test]
     fn a_level_out_of_off_is_written_before_the_led_is_released() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
         async_io::block_on(led.set_level(PowerLedLevel::Low)).unwrap();
         assert_eq!(writes(&log), ["darken", "level Low", "release"]);
@@ -894,7 +1040,7 @@ mod tests {
 
     #[test]
     fn off_asked_while_a_level_out_of_off_settles_stays_off() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
         let (level, off) = async_io::block_on(futures_lite::future::zip(
             led.set_level(PowerLedLevel::Low),
@@ -908,7 +1054,7 @@ mod tests {
 
     #[test]
     fn a_percentage_out_of_off_releases_the_led_too() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Off)).unwrap();
         async_io::block_on(led.set_brightness(20)).unwrap();
         assert_eq!(writes(&log), ["darken", "percent 20", "release"]);
@@ -919,14 +1065,14 @@ mod tests {
     /// level and nothing else happens.
     #[test]
     fn a_level_on_a_lit_led_touches_only_the_ec() {
-        let Bench { led, log } = over(&FULL);
+        let Bench { led, log, .. } = over(&FULL);
         ready(led.set_level(PowerLedLevel::Medium)).unwrap();
         assert_eq!(writes(&log), ["level Medium"]);
     }
 
     #[test]
     fn a_write_the_ec_refuses_leaves_the_led_held() {
-        let Bench { led, log } = over(&Machine {
+        let Bench { led, log, .. } = over(&Machine {
             refusing: Refusing::Ec,
             ..FULL
         });
@@ -938,7 +1084,7 @@ mod tests {
 
     #[test]
     fn a_release_the_kernel_refuses_is_reported_with_the_level_written() {
-        let Bench { led, log } = over(&Machine {
+        let Bench { led, log, .. } = over(&Machine {
             refusing: Refusing::Kernel,
             ..FULL
         });
@@ -955,7 +1101,7 @@ mod tests {
 
     #[test]
     fn the_levels_the_ec_cannot_take_are_refused_before_anything_is_written() {
-        let Bench { led, log } = over(&Machine {
+        let Bench { led, log, .. } = over(&Machine {
             node: false,
             ..FULL
         });

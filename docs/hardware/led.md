@@ -240,6 +240,9 @@ turn, as Off does: `LedClass::flash` in `led.rs`, scheduled by
   hand-back, so a daemon that died mid-blink hands the LED back on its next
   start. A reboot re-attaches the trigger itself, so a record found with the
   LED on any trigger but `none` is dropped untouched.
+- A hand-back the kernel refuses keeps the holder, in the daemon and in the
+  file, and is tried again every time the daemon looks with no run going,
+  so an LED it left dark is not read as the user's Off.
 - A level written during a run ends it first, and the run is not taken up
   again for that wait.
 - The readers are followed whether the switch is on or off, and setting
