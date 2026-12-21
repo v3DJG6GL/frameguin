@@ -35,11 +35,11 @@ impl Guard {
         }
     }
 
-    pub(crate) async fn asking<T>(
+    pub(crate) async fn asking(
         &self,
         widget: &impl IsA<gtk::Widget>,
-        question: impl Future<Output = T>,
-    ) -> T {
+        question: impl Future<Output = bool>,
+    ) -> bool {
         // A question asked while another is open hands the guard back to it.
         let before = self.0.asking.upgrade();
         self.0.asking.set(Some(widget.upcast_ref()));
