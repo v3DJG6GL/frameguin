@@ -59,7 +59,7 @@ impl Spot {
 
 /// `service` is this process's own bus name, so a script outliving the app
 /// reports to nobody.
-pub(super) fn script(service: &str, spot: Option<&Spot>) -> String {
+pub(super) fn script(service: &str, spot: Option<&Spot>, from_icon: bool) -> String {
     let spot = spot.map_or_else(
         || "null".to_owned(),
         |spot| {
@@ -75,7 +75,7 @@ pub(super) fn script(service: &str, spot: Option<&Spot>) -> String {
     );
     format!(
         "const frameguin = {{ pid: {pid}, title: {title}, service: {service}, path: {path}, \
-         interface: {interface}, spot: {spot} }};\n{SCRIPT}",
+         interface: {interface}, spot: {spot}, fromIcon: {from_icon} }};\n{SCRIPT}",
         pid = std::process::id(),
         title = literal(APP_NAME),
         service = literal(service),
@@ -142,14 +142,16 @@ mod tests {
 
     #[test]
     fn the_script_is_told_what_is_known() {
-        let told = |spot| {
-            let script = script(":1.7", spot);
+        let told = |spot, from_icon| {
+            let script = script(":1.7", spot, from_icon);
             script.lines().next().unwrap().to_owned()
         };
-        assert!(told(None).ends_with("spot: null };"));
+        assert!(told(None, true).ends_with("spot: null, fromIcon: true };"));
         let spot = Spot::parse("", "", "1.5", "-2").unwrap();
         assert!(
-            told(Some(&spot)).ends_with(r#"spot: { output: "", monitor: "", x: 1.5, y: -2 } };"#)
+            told(Some(&spot), false).ends_with(
+                r#"spot: { output: "", monitor: "", x: 1.5, y: -2 }, fromIcon: false };"#
+            )
         );
     }
 }

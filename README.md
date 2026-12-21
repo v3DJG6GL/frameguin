@@ -42,7 +42,8 @@ window hides it to the tray; **Quit** exits. Enable **Start at login** in
 Preferences to start directly in the tray.
 
 On KDE Plasma with Wayland, the window opens where you last moved it to, also
-after a new login.
+after a new login. Until you move it, a click on the icon opens it next to the
+icon.
 
 <p align="center">
   <img src="docs/screenshots/tray.png" alt="The Frameguin tray menu: the charger and battery, the charge limit and charge speed, and the touchscreen" width="280">

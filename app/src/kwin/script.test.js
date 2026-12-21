@@ -11,6 +11,8 @@ const PANEL = 40;
 
 const laptop = { name: "eDP-1", model: "Panel", geometry: { x: 0, y: 0, width: 1600, height: 1000 } };
 const desk = { name: "DP-3", model: "Desk", geometry: { x: 1600, y: -200, width: 2000, height: 1200 } };
+const panel = { dock: true, frameGeometry: { x: 0, y: 960, width: 1600, height: PANEL } };
+const ON_ICON = { x: 1400, y: 980 };
 
 function signal() {
     const heard = [];
@@ -32,15 +34,15 @@ function opened(properties) {
     return window;
 }
 
-function kwin({ spot = null, screens = [laptop, desk], windows = [] }) {
+function kwin({ spot = null, fromIcon = false, pointer = { x: 5, y: 5 }, screens = [laptop, desk], windows = [] }) {
     const reports = [];
     const workspace = {
-        screens, stackingOrder: windows, windowAdded: signal(),
+        screens, cursorPos: pointer, stackingOrder: [panel, ...windows], windowAdded: signal(),
         clientArea: (_, { geometry }) => ({ ...geometry, height: geometry.height - PANEL }),
     };
     vm.runInNewContext(SCRIPT, {
         workspace, KWin: {}, callDBus: (...call) => reports.push(call.slice(3)),
-        frameguin: { pid: 7, title: "Frameguin", spot },
+        frameguin: { pid: 7, title: "Frameguin", spot, fromIcon },
     });
     return { reports, add: (window) => workspace.windowAdded.emit(window) };
 }
@@ -57,6 +59,10 @@ const at = (x, y, screen = laptop) => ({ output: screen.name, monitor: screen.mo
 test("a window opens where it was left, on the output it was left on", () => {
     assert.deepEqual(place({ spot: at(100, 50) }), [100, 50]);
     assert.deepEqual(place({ spot: at(100, 50, desk) }), [1700, -150]);
+});
+
+test("a remembered spot wins over the icon", () => {
+    assert.deepEqual(place({ spot: at(100, 50), fromIcon: true, pointer: ON_ICON }), [100, 50]);
 });
 
 test("a monitor is known on another connector", () => {
@@ -82,8 +88,14 @@ test("a window larger than the free area keeps its header on screen", () => {
     assert.deepEqual(place({ spot: at(50, 50) }, { width: 1700, height: 1100 }), [0, 0]);
 });
 
-test("with nothing remembered KWin places the window", () => {
-    assert.deepEqual(place({}), UNTOUCHED);
+test("with nothing remembered a click on the icon opens beside it", () => {
+    assert.deepEqual(place({ fromIcon: true, pointer: ON_ICON }), [1190, 460]);
+    assert.deepEqual(place({ fromIcon: true, pointer: { x: 800, y: 980 } }), [595, 460]);
+});
+
+test("with nothing remembered KWin places any other opening", () => {
+    assert.deepEqual(place({ pointer: ON_ICON }), UNTOUCHED);
+    assert.deepEqual(place({ fromIcon: true, pointer: { x: 800, y: 300 } }), UNTOUCHED);
 });
 
 test("only the main window is placed", () => {

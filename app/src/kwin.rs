@@ -72,9 +72,9 @@ impl Keeper {
     /// To be awaited before the window is mapped. A script is loaded for each
     /// time it opens, so it always knows the last spot, and one that `KWin` lost
     /// is back.
-    pub(crate) async fn prepare(&self) {
+    pub(crate) async fn prepare(&self, from_icon: bool) {
         let _loading = self.loading.lock().await;
-        let loaded = glib::future_with_timeout(PATIENCE, self.load()).await;
+        let loaded = glib::future_with_timeout(PATIENCE, self.load(from_icon)).await;
         match loaded {
             Ok(Ok(())) => {}
             Ok(Err(e)) => eprintln!("KWin did not take the window's position: {e}"),
@@ -82,11 +82,15 @@ impl Keeper {
         }
     }
 
-    async fn load(&self) -> Result<(), glib::Error> {
+    async fn load(&self, from_icon: bool) -> Result<(), glib::Error> {
         while self.ready.try_recv().is_ok() {}
         let service = self.bus.unique_name().unwrap_or_default();
-        let file = ScriptFile::write(&script(&service, self.saved.spot.borrow().as_ref()))
-            .map_err(|e| glib::Error::new(gio::IOErrorEnum::Failed, &e.to_string()))?;
+        let file = ScriptFile::write(&script(
+            &service,
+            self.saved.spot.borrow().as_ref(),
+            from_icon,
+        ))
+        .map_err(|e| glib::Error::new(gio::IOErrorEnum::Failed, &e.to_string()))?;
         let path = file.0.to_string_lossy();
         self.ask("unloadScript", &(APP_ID,).to_variant()).await?;
         self.ask("loadScript", &(&*path, APP_ID).to_variant())
