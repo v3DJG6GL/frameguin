@@ -65,9 +65,7 @@ impl StateFile {
     /// touchpad was already changed by other means is a misreport nothing
     /// can avoid, the hardware being unreadable.
     pub(crate) fn load() -> Self {
-        let entries = std::fs::read_to_string(STATE_FILE)
-            .map(|content| parse(&content))
-            .unwrap_or_default();
+        let entries = std::fs::read_to_string(STATE_FILE).map_or_default(|content| parse(&content));
         Self {
             entries: Mutex::new(entries),
         }

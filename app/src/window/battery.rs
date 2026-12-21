@@ -184,7 +184,7 @@ impl Group {
     /// these groups gate on a device that is not their own.
     pub(crate) fn gate(&self, control: Option<&Rc<Battery>>, ports: Option<&Rc<Ports<Bus>>>) {
         self.placement
-            .set(ports.map(|ports| ports.placement()).unwrap_or_default());
+            .set(ports.map_or_default(|ports| ports.placement()));
         self.state.set_visible(control.is_some() || ports.is_some());
         self.charger_row.set_visible(ports.is_some());
         let has = |feature| control.is_some_and(|battery| battery.has(feature));

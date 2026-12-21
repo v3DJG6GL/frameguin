@@ -43,6 +43,10 @@
     clippy::must_use_candidate,
     reason = "a workspace-private crate with one caller; its signatures are the contract"
 )]
+#![expect(
+    clippy::unused_async_trait_impl,
+    reason = "the control traits are async for the implementation that calls over the bus; a hardware call blocks"
+)]
 
 pub(crate) mod bay;
 pub(crate) mod block;

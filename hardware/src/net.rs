@@ -13,8 +13,7 @@ pub(crate) fn link(interface: &Path) -> NetworkLink {
     NetworkLink {
         interface: interface
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+            .map_or_default(|name| name.to_string_lossy().into_owned()),
         mac: attribute(interface, "address").unwrap_or_default(),
         state,
         megabits,

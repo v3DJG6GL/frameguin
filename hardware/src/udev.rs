@@ -33,7 +33,7 @@ pub(crate) fn pci_names(address: &str) -> PciNames {
             .unwrap_or_default()
             .to_owned(),
         model: property(&record, MODEL_NAME)
-            .map(|model| model.split_once('/').map_or(model, |(first, _)| first))
+            .and_then(|model| model.split('/').next())
             .unwrap_or_default()
             .to_owned(),
     }

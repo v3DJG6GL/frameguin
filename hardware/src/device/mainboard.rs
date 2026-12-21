@@ -18,7 +18,7 @@ pub(crate) fn detect(board: &Board, ec: Option<&Ec>) -> Option<Identity> {
     let firmware = [bios(), ec_firmware(ec)]
         .into_iter()
         .flatten()
-        .chain(pd_firmware(&ec.map(Ec::pd_versions).unwrap_or_default()))
+        .chain(pd_firmware(&ec.map_or_default(Ec::pd_versions)))
         .chain(esrt::retimers().into_iter().map(|(controller, version)| {
             Firmware::new(FirmwareKind::Retimer(controller), &version)
         }))

@@ -304,14 +304,7 @@ impl Ec {
             // Version 1 leads with the count, which the chunking below makes
             // nothing of; version 0 leads with the first blob.
             let blobs = raw.get(usize::from(counted)..).unwrap_or_default();
-            Some(
-                blobs
-                    .chunks_exact(pd::VERSION_LEN)
-                    // Every chunk is exactly this long; the conversion is
-                    // what gives the array its type, not a filter.
-                    .map(|blob| <[u8; pd::VERSION_LEN]>::try_from(blob).unwrap_or_default())
-                    .collect(),
-            )
+            Some(blobs.as_chunks().0.to_vec())
         })
         .unwrap_or_default()
     }
@@ -506,8 +499,10 @@ impl ThermalEc for Ec {
             )?);
         }
         let fans = read(thermal::FAN, thermal::FAN_ENTRIES * 2)?
-            .chunks_exact(2)
-            .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|word| u16::from_le_bytes(*word))
             .collect();
         Ok((sensors, fans))
     }

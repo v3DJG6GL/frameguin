@@ -195,7 +195,7 @@ pub(crate) fn show(parent: Option<&gtk::Window>) {
         .license_type(gtk::License::MitX11)
         // Setting the comments property would create a Details page and move
         // the website link onto it, off the main page.
-        .website(env!("CARGO_PKG_HOMEPAGE"))
+        .website(env!("CARGO_PKG_REPOSITORY"))
         .issue_url(ISSUES_URL)
         .debug_info_filename("frameguin-debug-info.txt")
         // Placeholder rather than empty: libadwaita hides the Troubleshooting

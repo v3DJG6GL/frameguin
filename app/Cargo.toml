@@ -4,7 +4,6 @@ version.workspace = true
 edition = "2024"
 license = "MIT"
 description = "Hardware settings and readings for Framework laptops"
-homepage = "https://github.com/valeronm/frameguin"
 repository = "https://github.com/valeronm/frameguin"
 
 [lints]

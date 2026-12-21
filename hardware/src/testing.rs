@@ -1017,14 +1017,12 @@ impl UsbTree for Hub {
 
     fn network(&self, device: &Path) -> Vec<NetworkLink> {
         self.at(device)
-            .map(|attached| attached.network.clone())
-            .unwrap_or_default()
+            .map_or_default(|attached| attached.network.clone())
     }
 
     fn storage(&self, device: &Path) -> Vec<u64> {
         self.at(device)
-            .map(|attached| attached.storage.clone())
-            .unwrap_or_default()
+            .map_or_default(|attached| attached.storage.clone())
     }
 }
 

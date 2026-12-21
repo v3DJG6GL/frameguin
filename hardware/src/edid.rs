@@ -102,7 +102,7 @@ fn depth(input: u8) -> Option<u8> {
 
 /// The first detailed timing, which the specification reserves for the one
 /// the panel prefers. A descriptor is one unless its first bytes are zero.
-fn preferred(block: &[u8]) -> Option<&[u8]> {
+fn preferred(block: &[u8]) -> Option<&[u8; DESCRIPTOR_LENGTH]> {
     descriptors(block).find(|timing| timing[..2] != [0, 0])
 }
 
@@ -141,14 +141,16 @@ fn pnp(id: u16) -> Option<String> {
         .collect()
 }
 
-fn descriptors(block: &[u8]) -> impl Iterator<Item = &[u8]> {
+fn descriptors(block: &[u8]) -> impl Iterator<Item = &[u8; DESCRIPTOR_LENGTH]> {
     block
         .get(DESCRIPTORS..)
         .unwrap_or_default()
-        .chunks_exact(DESCRIPTOR_LENGTH)
+        .as_chunks()
+        .0
+        .iter()
 }
 
-fn tagged(block: &[u8], tag: u8) -> Option<&[u8]> {
+fn tagged(block: &[u8], tag: u8) -> Option<&[u8; DESCRIPTOR_LENGTH]> {
     descriptors(block).find(|descriptor| descriptor[..3] == [0, 0, 0] && descriptor[3] == tag)
 }
 
