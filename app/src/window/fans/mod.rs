@@ -28,7 +28,7 @@ use self::editor::CurveEditor;
 use crate::confirm::TurnOff;
 use crate::reading::show_while_mapped;
 use crate::report::status::{self, Target};
-use crate::synced::{combo_position, connect_button, connect_combo, string_list};
+use crate::synced::{combo_position, combo_selection, connect_button, connect_combo, string_list};
 use crate::tray::TrayValues;
 use crate::window::widgets::{
     SliderWrites, build_scale, connect_slider_writes, report_row, reveal_under, scale_percent,
@@ -54,7 +54,7 @@ struct Cooling {
     temperature: gtk::Label,
     /// One row per fan the board has, made at gating, when the layout is
     /// known.
-    fans: RefCell<Vec<(u8, adw::ActionRow, gtk::Label)>>,
+    fans: RefCell<Vec<(u8, gtk::Label)>>,
     sensors: RefCell<Vec<Sensor>>,
 }
 
@@ -76,9 +76,6 @@ impl Cooling {
     }
 
     fn gate(&self, control: Option<&Rc<Thermal>>, platform: Platform) {
-        for (_, row, _) in self.fans.take() {
-            self.group.remove(&row);
-        }
         let Some(control) = control else {
             return;
         };
@@ -92,7 +89,7 @@ impl Cooling {
                 let name = fan_name(platform, index, layout.fans.len());
                 let (row, value) = report_row(&name, status::ACTION, &target);
                 self.group.add(&row);
-                (index, row, value)
+                (index, value)
             })
             .collect();
         self.fans.replace(rows);
@@ -106,7 +103,7 @@ impl Cooling {
             self.show_temperature(state, thresholds);
         }
         let duties = reading.fan_duties.as_deref().unwrap_or_default();
-        for (index, _, value) in &*self.fans.borrow() {
+        for (index, value) in &*self.fans.borrow() {
             let label = state
                 .fans
                 .iter()
@@ -289,7 +286,7 @@ impl Group {
     /// Where the combo sits with nothing being chosen.
     fn resting(&self) -> u32 {
         if self.editor.pending() {
-            custom_position()
+            combo_selection(Some(CUSTOM_ROW))
         } else {
             self.shown.get()
         }
@@ -309,7 +306,7 @@ impl Group {
             self.scale.set_sensitive(true);
             self.combo.set_sensitive(true);
             if self.editor.pending() {
-                self.combo.set_selected(custom_position());
+                self.combo.set_selected(combo_selection(Some(CUSTOM_ROW)));
                 if self.setting.borrow().as_ref() != Some(setting) {
                     self.setting.take();
                 }
@@ -485,10 +482,6 @@ async fn listened_to(control: &Thermal) -> Option<Vec<Thresholds>> {
     }
 }
 
-fn custom_position() -> u32 {
-    u32::try_from(CUSTOM_ROW).unwrap_or(gtk::INVALID_LIST_POSITION)
-}
-
 /// The combo's subtitle for the row it sits on.
 fn describe(combo: &adw::ComboRow) {
     let description = combo_position(combo.selected())
@@ -505,9 +498,9 @@ async fn may_set_speed(ui: &Ui, widget: &impl IsA<gtk::Widget>, percent: u8) -> 
 }
 
 /// The one write for the fans. The window's combo, slider and Apply and the
-/// tray's presets all come here, so none of them can drift from the others on
+/// tray's rows all come here, so none of them can drift from the others on
 /// what it reports or what it tells the tray. The question before a stop is
-/// the window's to ask before calling, the tray offering no fixed speed.
+/// the window's to ask before calling, the tray offering no fixed stop.
 ///
 /// Shown from a read after every write, taken or refused: a fixed speed reads
 /// back as the firmware's own once the host has slept, and a refused write
