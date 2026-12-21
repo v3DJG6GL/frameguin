@@ -398,9 +398,12 @@ impl Restorable for PowerLed {
 }
 
 impl PowerLedControl for PowerLed {
+    /// Under the lock from the first read, a level read before waiting for
+    /// it being one a setter ahead may have replaced.
     async fn brightness(&self) -> DeviceResult<(u8, PowerLedLevel)> {
+        let blinking = self.lead.writing.lock().await;
         let (percent, level) = self.ec.power_led_level()?;
-        if self.lead.dark(&*self.lead.writing.lock().await) {
+        if self.lead.dark(&blinking) {
             return Ok((percent, PowerLedLevel::Off));
         }
         Ok((percent, level))
@@ -480,11 +483,13 @@ impl PowerLedControl for PowerLed {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
     use frameguin_contract::{DeviceError, PowerLedControl, PowerLedFeature, PowerLedLevel};
+    use futures_lite::future::poll_once;
 
     use super::{Brightness, KEY_BLINKING, KEY_BRIGHTNESS, PowerLed, Restorable};
     use crate::blink::{CAP, Event, PHASE, Schedule};
@@ -521,6 +526,7 @@ mod tests {
 
     struct Bench {
         led: PowerLed,
+        ec: Arc<LedEc>,
         refusing: Arc<Refusals>,
         log: Log,
     }
@@ -554,7 +560,8 @@ mod tests {
             ..Leds::default()
         });
         Bench {
-            led: PowerLed::new(ec, leds, machine.reader, mirrors),
+            led: PowerLed::new(ec.clone(), leds, machine.reader, mirrors),
+            ec,
             refusing,
             log,
         }
@@ -1079,6 +1086,17 @@ mod tests {
         off.unwrap();
         assert_eq!(writes(&log), ["darken", "level Low", "release", "darken"]);
         assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::Off)));
+    }
+
+    #[test]
+    fn a_level_read_behind_a_write_is_the_one_written() {
+        let Bench { led, ec, .. } = over(&FULL);
+        let writing = led.lead.writing.try_lock().unwrap();
+        let mut reading = pin!(led.brightness());
+        assert_eq!(ready(poll_once(reading.as_mut())), None);
+        *ec.level.lock().unwrap() = (30, PowerLedLevel::Low);
+        drop(writing);
+        assert_eq!(ready(reading), Ok((30, PowerLedLevel::Low)));
     }
 
     #[test]
