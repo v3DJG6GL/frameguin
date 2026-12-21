@@ -220,8 +220,8 @@ it and the non-obvious constraints.
   the rule both timers and subscriptions obey, that nothing repeats while its
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
-  remembers. `raise.rs` is how the tray brings the main window to the
-  front, the choice kept apart from the GTK calls so it is testable without
+  remembers. `raise.rs` is what the tray's icon and its Open do to the main
+  window, the choice kept apart from the GTK calls so it is testable without
   a window. `about.rs` is the report and the dialog that renders it,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
@@ -393,9 +393,15 @@ it and the non-obvious constraints.
   "toggle" would invert whatever
   the app believed by the time it landed, which is the command-channel mistake
   above in its other form — there a widget's position stood in for the
-  command, here the gesture would. Open carries the activation token the
-  host sent, the only thing a Wayland compositor raises a window for; without
-  one the window is remapped, which loses its place on screen.
+  command, here the gesture would. A click on the icon itself is a gesture,
+  and is sent as one, `IconClicked`: only GTK knows where the window is, so
+  `raise.rs` decides there and then, hiding the window only where it is the
+  active one and otherwise showing or raising it. The menu's Open is a state
+  like the rest and never hides. Both carry the activation token the host
+  sent, the only thing a Wayland compositor raises a window for; without one
+  the window is remapped, which loses its place on screen. Hiding loses it
+  as well: a compositor places a window anew each time it is mapped, and GTK
+  offers no way to ask for the old place.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth

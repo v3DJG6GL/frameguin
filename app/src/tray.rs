@@ -25,7 +25,11 @@ use crate::{APP_ID, APP_NAME};
 /// handler runs more than once.
 #[derive(Clone)]
 pub(crate) enum TrayEvent {
-    /// The window on screen, wherever it was.
+    /// A click on the icon itself, the one gesture among these: whether it
+    /// shows the window or hides it turns on where the window is, which only
+    /// the GTK side knows.
+    IconClicked(Option<ActivationToken>),
+    /// The state the menu's Open names: the window on screen, wherever it was.
     Show(Option<ActivationToken>),
     /// The Readings window's battery page, which the menu's own reading heads.
     /// Carries nothing: the window reads for itself rather than being handed
@@ -100,7 +104,7 @@ impl ksni::Tray for TrayIcon {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(TrayEvent::Show(ActivationToken::current()));
+        self.send(TrayEvent::IconClicked(ActivationToken::current()));
     }
 
     /// The menu renders from values pushed in earlier, which the EC and other

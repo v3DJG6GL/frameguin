@@ -123,6 +123,9 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // and a session whose first dial failed pays the dial again only
             // for a click that needs it, never for Show or Quit.
             match event {
+                TrayEvent::IconClicked(token) => {
+                    raise::icon_clicked(&state.window_for(&app).0, token.as_ref());
+                }
                 TrayEvent::Show(token) => {
                     raise::open(&state.window_for(&app).0, token.as_ref());
                 }
