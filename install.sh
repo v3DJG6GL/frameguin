@@ -182,8 +182,10 @@ systemctl reload dbus 2>/dev/null || busctl call org.freedesktop.DBus /org/freed
 # Restart the daemon if a previous version is running; activation restarts it on demand.
 systemctl stop frameguin-daemon.service 2>/dev/null || true
 # A followed fan curve ends with the daemon that followed it, and a daemon
-# writes nothing back on its own start. Asked whether or not one was running:
-# an upgrade that uninstalls first has already stopped it.
+# writes nothing back on its own start. The call also brings one up, which
+# the fingerprint blink's switch needs and no client may be there to do.
+# Asked whether or not one was running: an upgrade that uninstalls first has
+# already stopped it.
 systemctl start frameguin-restore.service 2>/dev/null || true
 
 if [ -n "$app_was_running" ] && [ -n "${SUDO_USER:-}" ]; then

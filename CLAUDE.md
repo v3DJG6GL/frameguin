@@ -339,7 +339,8 @@ it and the non-obvious constraints.
   listens to fprintd on a connection of its own and drives a blink on
   another, each phase being a host command that would stall the bus's
   executor. `daemon/src/stop.rs` takes the stop signals, which `main`
-  blocks before any thread starts, to hand a curve's fans back to the EC
+  blocks once detection is done, so a start hung in it can be stopped, and
+  before any thread starts, to hand a curve's fans back to the EC
   and a blinking LED back to its holder before exiting — a clean stop
   leaving the fans at a stale duty or the LED held is avoidable. A crash
   is bounded, for the fans by the next sleep or reboot and by the EC's own
@@ -618,7 +619,8 @@ the product it was read from.
   root interface — a call rather than a restart, so a daemon still up from
   before the sleep is the one told, and one activated by the call restores
   in the same method. `install.sh` starts the unit too once it has replaced
-  the daemon, a followed curve having ended with the old one. The daemon
+  the daemon, a followed curve having ended with the old one and the
+  fingerprint blink needing a daemon up to watch for it. The daemon
   never restores on its own start: it is
   activated by any client and exits idle, so a restore on every start would
   switch the touchscreen off hours into a run because a lid opening had
@@ -627,8 +629,8 @@ the product it was read from.
   policies are not wanted values, and the fingerprint blink's watch is
   taken up on every start where its switch is on: watching writes nothing
   until a reader waits, so a start cannot move the hardware as a restore
-  would, and the unit's call at boot and resume is then what brings a
-  daemon up to watch. Re-asserting a
+  would, and the unit's call at boot, resume and install is then what
+  brings a daemon up to watch. Re-asserting a
   value in force costs nothing, so the call needs no record of having run.
   Recording happens only while the switch is on and switching it off drops
   every wanted value, so the store holds a wanted value exactly while the
