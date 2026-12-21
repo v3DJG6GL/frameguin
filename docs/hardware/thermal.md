@@ -402,9 +402,10 @@ has been seen set.
   `lotus`, `tulip` and `dogwood`: the handlers are common, and what runs
   around them is the board's. `lotus` and `tulip` replace
   `fan_adjust_duty` too.
-- Every claim about setting the fans and its persistence, on any board,
-  and whether a fan held at a duty would run through modern standby
-  without the hand-back.
+- Every claim about setting the fans beyond the fixed duty
+  [observed](#setting-the-fans) on `sakura`, every claim about its
+  persistence, and whether a fan held at a duty would run through modern
+  standby without the hand-back.
 
 ## Sources
 

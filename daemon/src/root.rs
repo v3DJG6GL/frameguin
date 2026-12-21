@@ -84,8 +84,9 @@ impl Daemon {
 
     /// What `frameguin-sleep.service` calls on the way down: the fans are
     /// handed back to the EC, which on most boards would otherwise keep a
-    /// set duty running through the sleep. What was asked for is kept, so
-    /// [`Daemon::restore`] puts it back on the way up.
+    /// set duty running through the sleep. A followed curve is only paused,
+    /// and [`Daemon::restore`] takes it up again; a fixed duty comes back
+    /// only where the restore switch kept it.
     async fn prepare_sleep(
         &self,
         #[zbus(header)] header: Header<'_>,
