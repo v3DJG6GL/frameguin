@@ -1,11 +1,12 @@
 [Unit]
-Description=Frameguin fan hand-back before suspend and hibernate
+Description=Frameguin fan and power LED hand-back before suspend and hibernate
 Documentation=https://github.com/valeronm/frameguin
 # Wanted by sleep.target and ordered before it, which every sleep service
 # pulls in on the way down; the suspend and hibernate targets themselves
 # are reached only once the sleep returns. On most boards the EC keeps a
 # set fan duty through modern standby, where it would leave the fans
-# running in a closed bag.
+# running in a closed bag; a fingerprint blink the sleep cut off would
+# leave the power LED held.
 Before=sleep.target
 
 [Service]
