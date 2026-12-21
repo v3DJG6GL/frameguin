@@ -78,11 +78,12 @@ pub(crate) struct TrayIcon {
 }
 
 impl TrayIcon {
-    /// Everything the menu draws from arrives later, over `tray_push`.
-    pub(crate) fn new(tx: async_channel::Sender<TrayEvent>) -> Self {
+    /// The icon is chosen here so the first one drawn is the right one;
+    /// everything the menu draws from arrives later, over `tray_push`.
+    pub(crate) fn new(tx: async_channel::Sender<TrayEvent>, colored: bool) -> Self {
         Self {
             tx,
-            values: TrayValues::default(),
+            values: TrayValues::colored_icon(colored),
         }
     }
 
@@ -97,7 +98,7 @@ impl ksni::Tray for TrayIcon {
     }
 
     fn icon_name(&self) -> String {
-        format!("{APP_ID}-symbolic")
+        icon_name(self.values.colored_icon.unwrap_or(false))
     }
 
     fn title(&self) -> String {
@@ -169,6 +170,15 @@ impl ksni::Tray for TrayIcon {
             items.extend(group);
         }
         items
+    }
+}
+
+/// The symbolic icon by default, which the panel draws in its own text color.
+fn icon_name(colored: bool) -> String {
+    if colored {
+        APP_ID.into()
+    } else {
+        format!("{APP_ID}-symbolic")
     }
 }
 
@@ -378,6 +388,8 @@ pub(crate) struct TrayValues {
     /// None until the first read, which a machine with no panel to switch
     /// never makes.
     pub(crate) touchscreen: Option<bool>,
+    /// Whether the icon is the full-color one, which only Preferences moves.
+    pub(crate) colored_icon: Option<bool>,
 }
 
 impl TrayValues {
@@ -393,6 +405,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            colored_icon,
         } = self;
         battery.is_none()
             && battery_features.is_none()
@@ -402,6 +415,7 @@ impl TrayValues {
             && charge_speeds.is_none()
             && charge_current_limit.is_none()
             && touchscreen.is_none()
+            && colored_icon.is_none()
     }
 
     fn merge(&mut self, incoming: Self) {
@@ -414,6 +428,7 @@ impl TrayValues {
             charge_speeds,
             charge_current_limit,
             touchscreen,
+            colored_icon,
         } = incoming;
         self.battery = battery.or(self.battery);
         self.battery_features = battery_features.or(self.battery_features.take());
@@ -423,6 +438,7 @@ impl TrayValues {
         self.charge_speeds = charge_speeds.or(self.charge_speeds);
         self.charge_current_limit = charge_current_limit.or(self.charge_current_limit);
         self.touchscreen = touchscreen.or(self.touchscreen);
+        self.colored_icon = colored_icon.or(self.colored_icon);
     }
 
     /// What the board offers: what each detected control has to say about
@@ -455,6 +471,13 @@ impl TrayValues {
     pub(crate) fn touchscreen(enabled: bool) -> Self {
         Self {
             touchscreen: Some(enabled),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn colored_icon(colored: bool) -> Self {
+        Self {
+            colored_icon: Some(colored),
             ..Self::default()
         }
     }
@@ -510,4 +533,25 @@ pub(crate) async fn refresh_tray(handle: &ksni::blocking::Handle<TrayIcon>, daem
         values.touchscreen = touchscreen.read().await.ok();
     }
     tray_push(handle, values);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TrayValues, icon_name};
+    use crate::APP_ID;
+
+    #[test]
+    fn the_colored_icon_is_the_app_icon_and_the_other_its_symbolic_one() {
+        assert_eq!(icon_name(true), APP_ID);
+        assert_eq!(icon_name(false), format!("{APP_ID}-symbolic"));
+    }
+
+    #[test]
+    fn a_push_naming_no_icon_keeps_the_one_chosen() {
+        let mut values = TrayValues::colored_icon(true);
+        values.merge(TrayValues::touchscreen(false));
+        assert_eq!(values.colored_icon, Some(true));
+        values.merge(TrayValues::colored_icon(false));
+        assert_eq!(values.colored_icon, Some(false));
+    }
 }

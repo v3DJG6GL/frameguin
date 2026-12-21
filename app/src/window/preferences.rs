@@ -11,7 +11,9 @@ use gtk4::gio;
 
 use super::Ui;
 use crate::confirm::Confirmations;
+use crate::settings::Settings;
 use crate::synced::{connect_switch, show_switch};
+use crate::tray::{TrayIcon, TrayValues, tray_push};
 use crate::{autostart, failure};
 
 pub(super) const ACTION: &str = "preferences";
@@ -27,6 +29,7 @@ fn setting(row: &adw::SwitchRow) -> String {
 pub(super) struct Group {
     dialog: adw::PreferencesDialog,
     autostart: adw::SwitchRow,
+    tray_icon: adw::SwitchRow,
     /// The daemon's restore switch, which is no control: it belongs to no
     /// device and is set through the root interface.
     restore: adw::SwitchRow,
@@ -34,11 +37,16 @@ pub(super) struct Group {
 }
 
 impl Group {
-    pub(super) fn build() -> Self {
+    pub(super) fn build(settings: &Settings) -> Self {
         let autostart_row = adw::SwitchRow::builder()
             .title("Start at login")
             .subtitle("Show only the tray icon until opened")
             .active(autostart::entry_path().exists())
+            .build();
+        let tray_icon = adw::SwitchRow::builder()
+            .title("Colored tray icon")
+            .subtitle("Orange instead of the panel's text color")
+            .active(settings.colored_tray_icon())
             .build();
         let restore = adw::SwitchRow::builder()
             .title("Restore settings")
@@ -47,6 +55,7 @@ impl Group {
             .build();
         let group = adw::PreferencesGroup::new();
         group.add(&autostart_row);
+        group.add(&tray_icon);
         group.add(&restore);
         let reset = gtk::Button::builder()
             .label("Reset")
@@ -68,6 +77,7 @@ impl Group {
         Self {
             dialog,
             autostart: autostart_row,
+            tray_icon,
             restore,
             reset,
         }
@@ -86,6 +96,8 @@ impl Group {
         app: &adw::Application,
         window: &adw::ApplicationWindow,
         confirmations: &Rc<Confirmations>,
+        settings: Rc<Settings>,
+        tray: Option<ksni::blocking::Handle<TrayIcon>>,
     ) {
         let dialog = self.dialog.clone();
         let open = gio::ActionEntry::builder(ACTION)
@@ -99,6 +111,18 @@ impl Group {
         let dialog = self.dialog.clone();
         self.autostart.connect_active_notify(move |row| {
             if let Err(e) = autostart::set(row.is_active()) {
+                dialog.add_toast(failure::toast(&setting(row), e));
+            }
+        });
+
+        // Pushed before the save, so one that fails still holds for this run.
+        let dialog = self.dialog.clone();
+        self.tray_icon.connect_active_notify(move |row| {
+            let colored = row.is_active();
+            if let Some(handle) = &tray {
+                tray_push(handle, TrayValues::colored_icon(colored));
+            }
+            if let Err(e) = settings.set_colored_tray_icon(colored) {
                 dialog.add_toast(failure::toast(&setting(row), e));
             }
         });

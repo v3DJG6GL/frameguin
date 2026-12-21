@@ -39,7 +39,8 @@ Everyday controls — charger and battery status, charge limit, charge speed, an
 the touchscreen — live in the tray menu. Clicking the icon (double-clicking on
 GNOME) shows the window, or hides it when it is the one in use. Closing the
 window hides it to the tray; **Quit** exits. Enable **Start at login** in
-Preferences to start directly in the tray.
+Preferences to start directly in the tray. The tray icon takes the panel's
+text color; enable **Colored tray icon** to show it in orange instead.
 
 On KDE Plasma with Wayland, the window opens where you last moved it to, also
 after a new login. Until you move it, a click on the icon opens it next to the

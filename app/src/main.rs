@@ -13,6 +13,7 @@ mod mapped;
 mod raise;
 mod reading;
 mod report;
+mod settings;
 mod synced;
 mod tray;
 mod window;
@@ -33,6 +34,7 @@ use crate::kwin::Keeper;
 use crate::raise::Answer;
 use crate::reading::Feed;
 use crate::report::status::{self, Target};
+use crate::settings::Settings;
 use crate::tray::{TrayEvent, TrayIcon, refresh_tray};
 use crate::window::{Sink, Ui, build_window};
 
@@ -52,19 +54,24 @@ struct AppState {
     /// Here rather than on either window: the Readings window can be open with
     /// no main window built, and the main window outlives it.
     feed: Rc<Feed>,
+    /// Here rather than on the window: the tray reads it at spawn, when no
+    /// window may ever be built.
+    settings: Rc<Settings>,
     confirmations: Rc<Confirmations>,
 }
 
 impl AppState {
     fn new() -> Self {
         let daemon = Rc::new(Daemon::default());
+        let settings = Rc::new(Settings::load());
         Self {
             window: RefCell::default(),
             tray: RefCell::default(),
             keeper: RefCell::default(),
             feed: Rc::new(Feed::new(daemon.clone())),
             daemon,
-            confirmations: Rc::new(Confirmations::load()),
+            confirmations: Rc::new(Confirmations::new(settings.clone())),
+            settings,
         }
     }
 
@@ -76,6 +83,7 @@ impl AppState {
                 self.tray.borrow().clone(),
                 self.daemon.clone(),
                 self.feed.clone(),
+                self.settings.clone(),
                 self.confirmations.clone(),
             )
         })
@@ -104,7 +112,7 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
     use ksni::blocking::TrayMethods;
 
     let (tx, rx) = async_channel::unbounded();
-    let handle = match TrayIcon::new(tx).spawn() {
+    let handle = match TrayIcon::new(tx, state.settings.colored_tray_icon()).spawn() {
         Ok(handle) => handle,
         Err(e) => {
             eprintln!("tray icon unavailable: {e}");
