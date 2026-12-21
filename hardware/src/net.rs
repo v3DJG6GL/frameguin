@@ -4,16 +4,14 @@ use std::path::Path;
 
 use frameguin_contract::{LinkState, NetworkLink};
 
-use crate::sysfs::attribute;
+use crate::sysfs::{attribute, name};
 
 pub(crate) fn link(interface: &Path) -> NetworkLink {
     let (state, megabits) = state(attribute(interface, "carrier").as_deref(), || {
         attribute(interface, "speed")
     });
     NetworkLink {
-        interface: interface
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().into_owned()),
+        interface: name(interface),
         mac: attribute(interface, "address").unwrap_or_default(),
         state,
         megabits,
@@ -35,12 +33,19 @@ fn state(carrier: Option<&str>, speed: impl FnOnce() -> Option<String>) -> (Link
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use frameguin_contract::LinkState;
 
-    use super::state;
+    use super::{link, state};
 
     fn unread() -> Option<String> {
         panic!("the rate was asked of a link that is not up")
+    }
+
+    #[test]
+    fn an_interface_is_named_after_its_directory() {
+        assert_eq!(link(Path::new("/nonexistent/enp0s1")).interface, "enp0s1");
     }
 
     #[test]

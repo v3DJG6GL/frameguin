@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use frameguin_contract::{Attached, DeviceError, DeviceResult, NetworkLink, UsbSpeed};
 
+use crate::sysfs::name;
 use crate::{ccg3, net, scsi, sysfs};
 
 const DEVICES: &str = "/sys/bus/usb/devices";
@@ -204,11 +205,6 @@ fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-}
-
-fn name(path: &Path) -> String {
-    path.file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// The root port a device sits on, from its `bus-port` name; None for one
