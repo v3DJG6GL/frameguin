@@ -1,13 +1,14 @@
-//! What the tray's icon and its Open item do to the main window: which of the
-//! two shows it and which may hide it, and how it is brought to the front.
+//! What the tray does to the app's windows: which click shows one and which may
+//! hide it, and how it is brought to the front.
 
 use adw::prelude::*;
+use gtk4 as gtk;
 
 use crate::tray::ActivationToken;
 
-/// Where the main window is, as far as GTK can tell. A Wayland compositor does
-/// not say that a window is minimized, covered or on another desktop, so all
-/// three are [`Standing::Behind`].
+/// Where a window is, as far as GTK can tell. A Wayland compositor does not say
+/// that a window is minimized, covered or on another desktop, so all three are
+/// [`Standing::Behind`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Standing {
     Hidden,
@@ -45,7 +46,7 @@ fn on_open(standing: Standing, has_token: bool) -> Answer {
     }
 }
 
-pub(crate) fn icon_clicked(window: &adw::ApplicationWindow, token: Option<&ActivationToken>) {
+pub(crate) fn icon_clicked(window: &gtk::Window, token: Option<&ActivationToken>) {
     carry_out(
         window,
         on_icon_click(standing(window), token.is_some()),
@@ -53,11 +54,12 @@ pub(crate) fn icon_clicked(window: &adw::ApplicationWindow, token: Option<&Activ
     );
 }
 
-pub(crate) fn open(window: &adw::ApplicationWindow, token: Option<&ActivationToken>) {
+/// For a click naming a window rather than the icon, which never hides it.
+pub(crate) fn open(window: &gtk::Window, token: Option<&ActivationToken>) {
     carry_out(window, on_open(standing(window), token.is_some()), token);
 }
 
-fn standing(window: &adw::ApplicationWindow) -> Standing {
+fn standing(window: &gtk::Window) -> Standing {
     if !window.is_visible() {
         Standing::Hidden
     } else if window.is_active() {
@@ -67,7 +69,7 @@ fn standing(window: &adw::ApplicationWindow) -> Standing {
     }
 }
 
-fn carry_out(window: &adw::ApplicationWindow, answer: Answer, token: Option<&ActivationToken>) {
+fn carry_out(window: &gtk::Window, answer: Answer, token: Option<&ActivationToken>) {
     if answer == Answer::Hide {
         window.set_visible(false);
         return;

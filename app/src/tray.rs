@@ -21,9 +21,6 @@ use frameguin_wire::Bus;
 use crate::daemon::Daemon;
 use crate::{APP_ID, APP_NAME};
 
-/// `Clone` so a menu item can be built from the event it sends: the boxed
-/// handler runs more than once.
-#[derive(Clone)]
 pub(crate) enum TrayEvent {
     /// A click on the icon itself, the one gesture among these: whether it
     /// shows the window or hides it turns on where the window is, which only
@@ -32,13 +29,13 @@ pub(crate) enum TrayEvent {
     /// The state the menu's Open names: the window on screen, wherever it was.
     Show(Option<ActivationToken>),
     /// The Readings window's battery page, which the menu's own reading heads.
-    /// Carries nothing: the window reads for itself rather than being handed
-    /// the summary the menu happens to hold.
-    ShowBattery,
+    /// Carries no reading: the window reads for itself rather than being
+    /// handed the summary the menu happens to hold.
+    ShowBattery(Option<ActivationToken>),
     /// The Readings window's ports page with the port powering the machine
-    /// picked, which the menu's supply line heads. Carries nothing, as
-    /// [`TrayEvent::ShowBattery`] does.
-    ShowCharger,
+    /// picked, which the menu's supply line heads. Carries no reading
+    /// either.
+    ShowCharger(Option<ActivationToken>),
     Refresh,
     SetChargeLimit(u8),
     /// Already resolved to a limit against the capacity the menu was drawn
@@ -54,16 +51,18 @@ pub(crate) enum TrayEvent {
 
 /// The host's word that the user asked for a window, without which a Wayland
 /// compositor refuses to raise one.
-#[derive(Clone)]
 pub(crate) struct ActivationToken(String);
 
 impl ActivationToken {
+    /// A host with no token to give may send an empty one.
+    pub(crate) fn new(token: String) -> Option<Self> {
+        (!token.is_empty()).then_some(Self(token))
+    }
+
     /// The one that came with the event being handled, so asked for only
-    /// inside its handler. A host with none to give may send an empty one.
+    /// inside its handler.
     fn current() -> Option<Self> {
-        ksni::current_xdg_activation_token()
-            .filter(|token| !token.is_empty())
-            .map(Self)
+        ksni::current_xdg_activation_token().and_then(Self::new)
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -174,10 +173,18 @@ impl ksni::Tray for TrayIcon {
 /// One shape for every line that shows a reading and opens the report behind
 /// it, beside [`radio_submenu`] for the same reason: the convention is that
 /// such a line carries no state of its own and the report reads for itself.
-fn report_item(label: String, open: TrayEvent) -> ksni::MenuItem<TrayIcon> {
+///
+/// `open` is the event to make of the click's own token, which exists only once
+/// there is a click.
+fn report_item(
+    label: String,
+    open: fn(Option<ActivationToken>) -> TrayEvent,
+) -> ksni::MenuItem<TrayIcon> {
     ksni::menu::StandardItem {
         label,
-        activate: Box::new(move |tray: &mut TrayIcon| tray.send(open.clone())),
+        activate: Box::new(move |tray: &mut TrayIcon| {
+            tray.send(open(ActivationToken::current()));
+        }),
         ..Default::default()
     }
     .into()

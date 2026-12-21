@@ -220,9 +220,10 @@ it and the non-obvious constraints.
   the rule both timers and subscriptions obey, that nothing repeats while its
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
-  remembers. `raise.rs` is what the tray's icon and its Open do to the main
-  window, the choice kept apart from the GTK calls so it is testable without
-  a window. `about.rs` is the report and the dialog that renders it,
+  remembers. `raise.rs` is what the tray does to the app's windows — show,
+  raise or, for its icon alone, hide — the choice kept apart from the GTK
+  calls so it is testable without a window. `about.rs` is the report and the
+  dialog that renders it,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
   tellings open with, the toast a window or dialog shows, and the notification a
@@ -262,7 +263,13 @@ it and the non-obvious constraints.
   but the only one that compiles — `report/status/` does this because both
   front-ends reach it. Its action carries the page to open on, forwarded to
   an action on the window it found or built, since only that window holds
-  the rows a target is settled against. `about.rs` does not, and needs not:
+  the rows a target is settled against. It also carries whether the tray
+  asked and the activation token its host sent: a window already open is
+  raised as `raise.rs` raises the main one, and in the parameter, rather than
+  in a slot beside the action, a token cannot outlive the click it came with
+  and raise something else. Asked from one of the app's own windows it
+  carries neither, GTK obtaining a token from the click there. `about.rs`
+  does not, and needs not:
   only the window's menu opens it, so `main.rs` holding that entry leaves
   nothing able to drift.
 - Inside `hardware/`, the transport modules are drawn by how a control
@@ -397,11 +404,12 @@ it and the non-obvious constraints.
   and is sent as one, `IconClicked`: only GTK knows where the window is, so
   `raise.rs` decides there and then, hiding the window only where it is the
   active one and otherwise showing or raising it. The menu's Open is a state
-  like the rest and never hides. Both carry the activation token the host
-  sent, the only thing a Wayland compositor raises a window for; without one
-  the window is remapped, which loses its place on screen. Hiding loses it
-  as well: a compositor places a window anew each time it is mapped, and GTK
-  offers no way to ask for the old place.
+  like the rest and never hides, and so are the lines opening Readings. All
+  carry the activation token the host sent, the only thing a Wayland
+  compositor raises a window for; without one the window is remapped, which
+  loses its place on screen. Hiding loses it as well: a compositor places a
+  window anew each time it is mapped, and GTK offers no way to ask for the
+  old place.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth

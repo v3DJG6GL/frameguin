@@ -124,10 +124,10 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // for a click that needs it, never for Show or Quit.
             match event {
                 TrayEvent::IconClicked(token) => {
-                    raise::icon_clicked(&state.window_for(&app).0, token.as_ref());
+                    raise::icon_clicked(state.window_for(&app).0.upcast_ref(), token.as_ref());
                 }
                 TrayEvent::Show(token) => {
-                    raise::open(&state.window_for(&app).0, token.as_ref());
+                    raise::open(state.window_for(&app).0.upcast_ref(), token.as_ref());
                 }
                 // Tray presets call the shared write rather than writing by
                 // moving the widget: a widget already showing the requested
@@ -161,10 +161,14 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                         window::touchscreen::apply(sink, control, enabled).await;
                     }
                 }
-                TrayEvent::ShowBattery => app
-                    .activate_action(status::ACTION, Some(&status::target(Some(Target::Battery)))),
-                TrayEvent::ShowCharger => app
-                    .activate_action(status::ACTION, Some(&status::target(Some(Target::Charger)))),
+                TrayEvent::ShowBattery(token) => app.activate_action(
+                    status::ACTION,
+                    Some(&status::target_from_tray(Target::Battery, token)),
+                ),
+                TrayEvent::ShowCharger(token) => app.activate_action(
+                    status::ACTION,
+                    Some(&status::target_from_tray(Target::Charger, token)),
+                ),
                 TrayEvent::Quit => app.quit(),
             }
         }
