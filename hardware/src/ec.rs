@@ -12,7 +12,7 @@
 //! over HID ([`crate::touchpad`]).
 
 use std::num::NonZeroU32;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frameguin_contract::{self as contract, Board, DeviceError, DeviceResult, Platform};
@@ -247,7 +247,10 @@ impl Ec {
     }
 
     fn ec(&self) -> MutexGuard<'_, CrosEc> {
-        self.driver.lock().unwrap()
+        // A panic inside `framework_lib` leaves nothing half-written here, the
+        // guarded value being only the choice of driver, and a poisoned lock
+        // would refuse the write that hands the fans back.
+        self.driver.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The EC's whole memmap battery block.
@@ -1002,10 +1005,30 @@ fn charge_flow(
 
 #[cfg(test)]
 mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Mutex;
+
     use super::{
-        ChargeSignals, FpLedBrightnessLevel, charge_ceiling, charge_flow, charge_percent, contract,
-        contract_deck_state, contract_power_led_level, div_round_closest, ec_power_led_level,
+        ChargeSignals, CrosEc, Ec, FpLedBrightnessLevel, Memo, charge_ceiling, charge_flow,
+        charge_percent, contract, contract_deck_state, contract_power_led_level, div_round_closest,
+        ec_power_led_level,
     };
+
+    #[test]
+    fn a_panic_under_the_lock_does_not_refuse_the_calls_after_it() {
+        let ec = Ec {
+            driver: Mutex::new(CrosEc::new()),
+            memo: Memo::default(),
+            platform: contract::Platform::Laptop13ProUltra3,
+        };
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _held = ec.ec();
+            panic!("a read inside framework_lib");
+        }));
+        assert!(panicked.is_err());
+        assert!(ec.driver.is_poisoned());
+        drop(ec.ec());
+    }
 
     #[test]
     fn a_ceiling_the_ec_holds_as_zero_reads_as_full() {
