@@ -49,7 +49,7 @@ impl Keeper {
     /// None in any session but Plasma's on Wayland, where the window opens
     /// wherever the desktop puts it.
     pub(crate) fn new(app: &adw::Application) -> Option<Self> {
-        let wayland = gdk::Display::default()?.type_().name() == "GdkWaylandDisplay";
+        let wayland = gdk::Display::default()?.backend().is_wayland();
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         if !wayland || !desktop.split(':').any(|name| name == "KDE") {
             return None;
