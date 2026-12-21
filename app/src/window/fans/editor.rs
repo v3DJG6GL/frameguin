@@ -45,7 +45,7 @@ struct Draft {
     /// rather than as a point moves, so the axis holds still under a drag;
     /// only a key taking the first point past it widens it.
     coolest: u8,
-    /// The point being dragged, with where the pointer took it.
+    /// The point being dragged, with where it was drawn when taken.
     held: Option<(usize, f64, f64)>,
     hovered: Option<usize>,
     /// Where the pointer last moved to, None while it is off the drawing.
@@ -92,6 +92,41 @@ impl Draft {
         match self.view().active() {
             Some(index) => Some(point_readout(index, self.curve.points[index])),
             None => self.now.map(|now| now_readout(now, &self.curve)),
+        }
+    }
+
+    /// Takes the point a press at `(x, y)` lands on as held and selected, by
+    /// its center rather than by where in reach of it the press fell, so it
+    /// moves only as far as the pointer does.
+    fn grab(&mut self, plot: Plot, x: f64, y: f64) -> bool {
+        let hit = plot.hit(&self.curve.points, x, y);
+        self.held = hit.map(|index| {
+            let (x, y) = plot.point(self.curve.points[index]);
+            (index, x, y)
+        });
+        if hit.is_some() {
+            self.selected = hit;
+        }
+        hit.is_some()
+    }
+
+    /// The held point moved by `(dx, dy)` from where it was taken.
+    fn drag(&mut self, plot: Plot, dx: f64, dy: f64) -> Step {
+        let Some((index, x, y)) = self.held else {
+            return Step::Ignored;
+        };
+        let point = curve::drag(
+            &self.curve,
+            index,
+            plot.celsius_at(x + dx),
+            plot.percent_at(y + dy),
+        );
+        match self.curve.points.get_mut(index) {
+            Some(held) if *held != point => {
+                *held = point;
+                Step::Edited
+            }
+            _ => Step::Ignored,
         }
     }
 
@@ -411,16 +446,8 @@ impl Drawing {
                 return;
             };
             // Released before the state is set, which can end the drag at once.
-            let hit = {
-                let mut draft = began.draft.borrow_mut();
-                let hit = plot.hit(&draft.curve.points, x, y);
-                draft.held = hit.map(|index| (index, x, y));
-                if hit.is_some() {
-                    draft.selected = hit;
-                }
-                hit
-            };
-            if hit.is_some() {
+            let grabbed = began.draft.borrow_mut().grab(plot, x, y);
+            if grabbed {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 began.set_cursor(Some("grabbing"));
                 if let Some(overlay) = began.overlay.upgrade() {
@@ -433,24 +460,7 @@ impl Drawing {
         });
         let moved = self.clone();
         drag.connect_drag_update(move |_, dx, dy| {
-            moved.edit(|draft, plot| {
-                let Some((index, x, y)) = draft.held else {
-                    return Step::Ignored;
-                };
-                let point = curve::drag(
-                    &draft.curve,
-                    index,
-                    plot.celsius_at(x + dx),
-                    plot.percent_at(y + dy),
-                );
-                match draft.curve.points.get_mut(index) {
-                    Some(held) if *held != point => {
-                        *held = point;
-                        Step::Edited
-                    }
-                    _ => Step::Ignored,
-                }
-            });
+            moved.edit(|draft, plot| draft.drag(plot, dx, dy));
         });
         let ended = self.clone();
         drag.connect_drag_end(move |_, _, _| {
@@ -1077,6 +1087,19 @@ mod tests {
                 bottom: 0.0,
             },
         }
+    }
+
+    #[test]
+    fn a_point_taken_off_its_center_moves_only_as_far_as_the_pointer() {
+        let mut taken = draft(&[(40, 0), (60, 30), (80, 100)], None);
+        let (x, y) = plot().point(at(60, 30));
+        assert!(taken.grab(plot(), x + 8.0, y - 8.0));
+        assert_eq!(taken.selected, Some(1));
+        assert_eq!(taken.drag(plot(), 0.4, 0.4), Step::Ignored);
+        assert_eq!(taken.drag(plot(), 20.0, -10.0), Step::Edited);
+        assert_eq!(pairs(&taken), [(40, 0), (62, 40), (80, 100)]);
+        assert!(!taken.grab(plot(), x + 100.0, y));
+        assert_eq!(taken.drag(plot(), 20.0, 0.0), Step::Ignored);
     }
 
     #[test]
