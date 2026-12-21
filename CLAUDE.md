@@ -229,12 +229,14 @@ it and the non-obvious constraints.
   what runs inside KWin. `about.rs` is the report and the
   dialog that renders it,
   `autostart.rs` the desktop entry whose path and content cannot be written
-  apart, `failure.rs` how a failed daemon call is told — the sentence both
-  tellings open with, the toast a window or dialog shows, and the notification a
-  session with no window sends instead, along with the withdrawal pending
-  against it. A failure with no device behind it words itself where it
-  happens, the `DeviceError` those take being what drops the D-Bus error
-  name and there being none to drop. `main.rs` keeps what has to know both
+  apart, `settings.rs` the app's own preferences file, which the hidden
+  confirmations and the tray icon's look share, held once in `AppState` since
+  each save writes the whole file, `failure.rs` how a failed daemon call is
+  told — the sentence both tellings open with, the toast a window or dialog
+  shows, and the notification a session with no window sends instead, along
+  with the withdrawal pending against it. A failure with no device behind it
+  words itself where it happens, the `DeviceError` those take being what drops
+  the D-Bus error name and there being none to drop. `main.rs` keeps what has to know both
   front-ends — the app id, the
   bus attachment, the lazily built window, the shared reading, and the tray
   event loop, exhaustive over `TrayEvent` so a new variant fails to build
