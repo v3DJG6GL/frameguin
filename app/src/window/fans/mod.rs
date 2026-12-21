@@ -21,7 +21,6 @@ use frameguin_modelview::rows::Custom;
 use frameguin_modelview::thermal::{NOT_PRESENT, celsius_label, fan_label, fan_name, sensor_name};
 use frameguin_wire::Bus;
 use gtk4 as gtk;
-use gtk4::glib;
 
 use self::editor::CurveEditor;
 use crate::confirm::TurnOff;
@@ -226,6 +225,13 @@ impl Group {
             }
             Err(e) => ui.toast_error("Reading the fans", e),
         }
+        // Asked again on each load until a read succeeds, the thresholds
+        // being fixed for the run.
+        if self.listened.borrow().is_none()
+            && let Some(thresholds) = listened_to(control).await
+        {
+            self.listened.replace(Some(thresholds));
+        }
     }
 
     /// Subscribes the cooling state and the curve's temperature marker to
@@ -408,25 +414,10 @@ impl Group {
             }
         });
 
-        self.listen(control.clone());
-
         let reset_ui = ui.clone();
         self.editor
             .reset
             .connect_clicked(move |_| reset_ui.fans.editor.reset());
-    }
-
-    /// Reads the thresholds the temperature is picked by, once for the run,
-    /// so it shows from the next reading on.
-    fn listen(&self, control: Rc<Thermal>) {
-        if self.listened.borrow().is_some() {
-            return;
-        }
-        let listened = self.listened.clone();
-        glib::spawn_future_local(async move {
-            let thresholds = listened_to(&control).await;
-            listened.replace(thresholds);
-        });
     }
 
     /// Settles the editor on a write that landed: a curve applied from the
@@ -443,10 +434,10 @@ impl Group {
     }
 }
 
-/// The thresholds that pick which sensor the fans are steered by, read once
-/// since they are fixed for the run: none where the device offers none, and
-/// None where it offers them and the read failed, which would name another
-/// sensor's temperature.
+/// The thresholds that pick which sensor the fans are steered by, kept once
+/// read, being fixed for the run: none where the device offers none, and None
+/// where it offers them and the read failed, which would name another sensor's
+/// temperature.
 async fn listened_to(control: &Thermal) -> Option<Vec<Thresholds>> {
     if control.has(ThermalFeature::Thresholds) {
         control.thresholds().await.ok()
