@@ -182,6 +182,47 @@ impl Recent {
     }
 }
 
+/// Where a speed starts before any was read: one sure to turn the fans.
+const FIRST_SPEED: u8 = 50;
+
+/// Where a speed slider sits: at the fixed speed in force, and under any other
+/// mode at the last one that turned the fans, so picking [`FIXED_ROW`] after a
+/// fixed stop neither stops them again nor asks to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SliderSpeed {
+    percent: u8,
+    turning: u8,
+}
+
+impl Default for SliderSpeed {
+    fn default() -> Self {
+        Self {
+            percent: FIRST_SPEED,
+            turning: FIRST_SPEED,
+        }
+    }
+}
+
+impl SliderSpeed {
+    #[must_use]
+    pub const fn percent(self) -> u8 {
+        self.percent
+    }
+
+    /// Where the slider goes once `control` is read.
+    #[must_use]
+    pub const fn after(self, control: &FanControl) -> Self {
+        let percent = match control {
+            FanControl::Fixed(percent) => *percent,
+            FanControl::Auto | FanControl::Curve(_) => self.turning,
+        };
+        Self {
+            percent,
+            turning: if percent > 0 { percent } else { self.turning },
+        }
+    }
+}
+
 /// A menu's rows, each sending the setting it names: Automatic, the preset
 /// curves, then whatever [`Recent`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,8 +426,8 @@ mod tests {
 
     use super::{
         CELSIUS_STRIDES, CUSTOM_ROW, FIXED_ROW, FanMenu, FanPick, FanRows, PERCENT_STRIDES,
-        PRESETS, Recent, curve_description, curve_landmarks, curve_summary, now_readout,
-        point_readout, setting_label, stride, ticks, unkept_label,
+        PRESETS, Recent, SliderSpeed, curve_description, curve_landmarks, curve_summary,
+        now_readout, point_readout, setting_label, stride, ticks, unkept_label,
     };
     use crate::rows::Custom;
 
@@ -529,6 +570,25 @@ mod tests {
             curve_summary(&curve),
             "Off below 46 °C, full speed from 80 °C"
         );
+    }
+
+    #[test]
+    fn a_speed_slider_leaves_a_fixed_stop_behind_once_another_mode_drives_the_fans() {
+        let stopped = SliderSpeed::default()
+            .after(&FanControl::Fixed(35))
+            .after(&FanControl::Fixed(0));
+        assert_eq!(stopped.percent(), 0);
+        assert_eq!(stopped.after(&FanControl::Auto).percent(), 35);
+        let curve = FanControl::Curve(FanRows::preset_curve(1).unwrap());
+        assert_eq!(stopped.after(&curve).percent(), 35);
+    }
+
+    #[test]
+    fn a_speed_slider_starts_at_a_speed_that_turns_the_fans() {
+        let first = SliderSpeed::default();
+        assert_eq!(first.percent(), 50);
+        let stopped = first.after(&FanControl::Fixed(0));
+        assert_eq!(stopped.after(&FanControl::Auto).percent(), 50);
     }
 
     #[test]

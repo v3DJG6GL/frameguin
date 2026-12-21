@@ -16,7 +16,9 @@ use frameguin_contract::{
 };
 use frameguin_model::control::thermal;
 use frameguin_model::reading::{Reading, Request};
-use frameguin_modelview::fan::{CUSTOM_ROW, FIXED_ROW, FanPick, FanRows, unkept_label};
+use frameguin_modelview::fan::{
+    CUSTOM_ROW, FIXED_ROW, FanPick, FanRows, SliderSpeed, unkept_label,
+};
 use frameguin_modelview::rows::Custom;
 use frameguin_modelview::thermal::{NOT_PRESENT, celsius_label, fan_label, fan_name, sensor_name};
 use frameguin_wire::Bus;
@@ -35,9 +37,6 @@ use crate::window::widgets::{
 use crate::window::{Sink, Ui};
 
 pub(crate) type Thermal = thermal::Thermal<Bus>;
-
-/// Where a speed starts before any was read: one sure to turn the fans.
-const FIRST_SPEED: f64 = 50.0;
 
 /// The curve the editor starts from before any of the user's own was read or
 /// applied.
@@ -151,9 +150,9 @@ pub(crate) struct Group {
     /// from when the combo comes from a row with no curve of its own.
     custom: RefCell<Option<FanCurve>>,
     listened: Listened,
-    /// The speed in force, which the slider holds while a stop is asked
-    /// about, so it never shows a stop nothing was written for.
-    speed: Cell<f64>,
+    /// Where the last reading put the slider, which it holds while a stop is
+    /// asked about, so it never shows a stop nothing was written for.
+    speed: Cell<SliderSpeed>,
     /// What becomes of the setting in force after a sleep or a restart, and
     /// whether the restore switch is known to be off, which is when the
     /// group says so.
@@ -174,7 +173,9 @@ impl Group {
         widget.add(&combo);
 
         let speed_row = adw::ActionRow::builder().title("Speed").build();
-        let adjustment = gtk::Adjustment::new(FIRST_SPEED, 0.0, 100.0, 5.0, 5.0, 0.0);
+        let start = SliderSpeed::default();
+        let adjustment =
+            gtk::Adjustment::new(f64::from(start.percent()), 0.0, 100.0, 5.0, 5.0, 0.0);
         let scale = build_scale(&adjustment, |value| format!("{value:.0}%"));
         speed_row.add_suffix(&scale);
         widget.add(&speed_row);
@@ -197,7 +198,7 @@ impl Group {
             editor,
             custom: RefCell::default(),
             listened,
-            speed: Cell::new(FIRST_SPEED),
+            speed: Cell::new(start),
             unkept: Cell::default(),
             restore_off: Cell::default(),
         }
@@ -267,10 +268,8 @@ impl Group {
         self.unkept.set(unkept_label(setting));
         self.describe_unkept();
         ui.guard.sync_unasked(&self.combo, || {
-            if let FanControl::Fixed(percent) = setting {
-                self.speed.set(f64::from(*percent));
-                self.scale.set_value(f64::from(*percent));
-            }
+            self.speed.set(self.speed.get().after(setting));
+            self.show_speed(self.speed.get().percent());
             self.scale.set_sensitive(true);
             self.combo.set_sensitive(true);
             if self.editor.pending() {
@@ -290,6 +289,10 @@ impl Group {
             self.editor.show_in_force(in_force);
             self.shown.set(self.combo.selected());
         });
+    }
+
+    fn show_speed(&self, percent: u8) {
+        self.scale.set_value(f64::from(percent));
     }
 
     fn describe_unkept(&self) {
@@ -348,11 +351,12 @@ impl Group {
                     return;
                 }
                 if percent == 0 {
-                    ui.guard.sync(|| group.scale.set_value(group.speed.get()));
+                    ui.guard
+                        .sync(|| group.show_speed(group.speed.get().percent()));
                 }
                 // Asked about the combo, which is what a reload is held off.
                 if may_set_speed(&ui, &group.combo, percent).await {
-                    ui.guard.sync(|| group.scale.set_value(f64::from(percent)));
+                    ui.guard.sync(|| group.show_speed(percent));
                     let fixed = FanControl::Fixed(percent);
                     apply_fan_control(Sink::Window(&ui), &control, fixed, Custom::Keep).await;
                 } else {
