@@ -42,11 +42,14 @@ fn axis_from(points: &[CurvePoint]) -> u8 {
 struct Draft {
     curve: FanCurve,
     /// Where the temperature axis starts, settled when a curve is put in
-    /// rather than as a point moves, so the axis holds still under a drag.
+    /// rather than as a point moves, so the axis holds still under a drag;
+    /// only a key taking the first point past it widens it.
     coolest: u8,
     /// The point being dragged, with where the pointer took it.
     held: Option<(usize, f64, f64)>,
     hovered: Option<usize>,
+    /// Where the pointer last moved to, None while it is off the drawing.
+    pointer: Option<(f64, f64)>,
     /// The point the keys move, ringed while the drawing has focus.
     selected: Option<usize>,
     focused: bool,
@@ -64,6 +67,7 @@ impl Draft {
             curve,
             held: None,
             hovered: None,
+            pointer: None,
             selected: None,
             focused: false,
             owned: false,
@@ -89,6 +93,25 @@ impl Draft {
             Some(index) => Some(point_readout(index, self.curve.points[index])),
             None => self.now.map(|now| now_readout(now, &self.curve)),
         }
+    }
+
+    /// Takes the point under a pointer that moved to `(x, y)` as hovered, and
+    /// answers what is there and whether that changed. None while a point is
+    /// held, and for a pointer that is where it was: GTK repeats its motion
+    /// once the layout changes, which would hover again what a key let go of.
+    fn hover(&mut self, plot: Plot, x: f64, y: f64) -> Option<(Option<usize>, bool)> {
+        if self.held.is_some() || self.pointer.replace((x, y)) == Some((x, y)) {
+            return None;
+        }
+        let hit = plot.hit(&self.curve.points, x, y);
+        Some((hit, std::mem::replace(&mut self.hovered, hit) != hit))
+    }
+
+    /// Lets go of the points the pointer is on, for a point added or removed:
+    /// each index then names another.
+    fn renumbered(&mut self) {
+        self.held = None;
+        self.hovered = None;
     }
 }
 
@@ -177,7 +200,18 @@ fn step(draft: &mut Draft, key: gdk::Key, shift: bool) -> Step {
         return Step::Selected;
     }
     draft.curve.points[index] = moved;
+    draft.coolest = draft.coolest.min(moved.celsius);
     Step::Edited
+}
+
+/// [`step`], after which the readout names the point the key acted on rather
+/// than the one the pointer was left resting on.
+fn press(draft: &mut Draft, key: gdk::Key, shift: bool) -> Step {
+    let step = step(draft, key, shift);
+    if step != Step::Ignored {
+        draft.hovered = None;
+    }
+    step
 }
 
 /// Called after every change to the draft, whatever made it.
@@ -311,9 +345,8 @@ impl Drawing {
             if step == Step::Edited {
                 draft.owned = true;
             }
-            // Once a point is added or removed the index names another, until the pointer moves.
             if draft.curve.points.len() != count {
-                draft.hovered = None;
+                draft.renumbered();
             }
             step
         };
@@ -448,7 +481,6 @@ impl Drawing {
                 let at = draft.curve.points[index].celsius;
                 draft.curve.points[index] =
                     curve::drag(&draft.curve, index, at, plot.percent_at(y));
-                draft.held = None;
                 draft.selected = Some(index);
                 Step::Edited
             });
@@ -469,7 +501,6 @@ impl Drawing {
                 if !curve::remove(&mut draft.curve, index) {
                     return Step::Ignored;
                 }
-                draft.held = None;
                 draft.selected = Some(index.min(draft.curve.points.len() - 1));
                 Step::Edited
             });
@@ -484,22 +515,23 @@ impl Drawing {
             let Some(plot) = hovering.plot() else {
                 return;
             };
-            let over = {
-                let mut draft = hovering.draft.borrow_mut();
-                if draft.held.is_some() {
-                    return;
-                }
-                let hit = plot.hit(&draft.curve.points, x, y);
-                (hit, std::mem::replace(&mut draft.hovered, hit) != hit)
+            let over = hovering.draft.borrow_mut().hover(plot, x, y);
+            let Some((hit, changed)) = over else {
+                return;
             };
-            hovering.set_cursor(over.0.is_some().then_some("grab"));
-            if over.1 {
+            hovering.set_cursor(hit.is_some().then_some("grab"));
+            if changed {
                 hovering.redraw();
             }
         });
         let left = self.clone();
         hover.connect_leave(move |_| {
-            if left.draft.borrow_mut().hovered.take().is_some() {
+            let hovered = {
+                let mut draft = left.draft.borrow_mut();
+                draft.pointer = None;
+                draft.hovered.take()
+            };
+            if hovered.is_some() {
                 left.redraw();
             }
         });
@@ -512,7 +544,7 @@ impl Drawing {
         keys.connect_key_pressed(move |_, key, _, state| {
             let mut handled = false;
             keyed.edit(|draft, _| {
-                let step = step(draft, key, state.contains(gdk::ModifierType::SHIFT_MASK));
+                let step = press(draft, key, state.contains(gdk::ModifierType::SHIFT_MASK));
                 handled = step != Step::Ignored;
                 step
             });
@@ -940,7 +972,8 @@ mod tests {
     use frameguin_contract::{CurvePoint, FanCurve};
     use gtk4::gdk::Key;
 
-    use super::{Baseline, Draft, Step, axis_from, step};
+    use super::chart::{Frame, Plot};
+    use super::{Baseline, Draft, Step, axis_from, press, step};
 
     fn at(celsius: u8, percent: u8) -> CurvePoint {
         CurvePoint { celsius, percent }
@@ -1008,6 +1041,63 @@ mod tests {
         step(&mut edited, Key::Right, false);
         assert_eq!(step(&mut edited, Key::Delete, false), Step::Selected);
         assert_eq!(step(&mut edited, Key::a, false), Step::Ignored);
+    }
+
+    #[test]
+    fn a_key_taking_the_first_point_past_the_axis_widens_it() {
+        let mut cooled = draft(&[(20, 0), (80, 100)], Some(0));
+        assert_eq!(step(&mut cooled, Key::Left, true), Step::Edited);
+        assert_eq!(pairs(&cooled)[0], (19, 0));
+        assert_eq!(cooled.coolest, 19);
+        step(&mut cooled, Key::Right, true);
+        assert_eq!(pairs(&cooled)[0], (20, 0));
+        assert_eq!(cooled.coolest, 19);
+    }
+
+    #[test]
+    fn a_key_moves_the_readout_off_the_point_the_pointer_rests_on() {
+        let mut pointed = draft(&[(40, 0), (60, 30), (80, 100)], Some(1));
+        pointed.focused = true;
+        pointed.hovered = Some(1);
+        assert_eq!(press(&mut pointed, Key::a, false), Step::Ignored);
+        assert_eq!(pointed.hovered, Some(1));
+        assert_eq!(press(&mut pointed, Key::Right, false), Step::Selected);
+        assert_eq!(pointed.readout().unwrap().title, "Point 3");
+    }
+
+    fn plot() -> Plot {
+        Plot {
+            width: 900.0,
+            height: 100.0,
+            coolest: 20,
+            frame: Frame {
+                left: 0.0,
+                right: 0.0,
+                top: 0.0,
+                bottom: 0.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_pointer_that_did_not_move_hovers_nothing_again_after_a_key() {
+        let mut pointed = draft(&[(40, 0), (60, 30), (80, 100)], Some(1));
+        let (x, y) = plot().point(at(60, 30));
+        assert_eq!(pointed.hover(plot(), x, y), Some((Some(1), true)));
+        press(&mut pointed, Key::Right, false);
+        assert_eq!(pointed.hover(plot(), x, y), None);
+        assert_eq!(pointed.hovered, None);
+        assert_eq!(pointed.hover(plot(), x + 1.0, y), Some((Some(1), true)));
+    }
+
+    #[test]
+    fn a_renumbered_curve_leaves_no_point_held_or_hovered() {
+        let mut dragged = draft(&[(40, 0), (60, 30), (80, 100)], Some(1));
+        dragged.held = Some((1, 0.0, 0.0));
+        dragged.hovered = Some(1);
+        dragged.renumbered();
+        assert_eq!(dragged.held, None);
+        assert_eq!(dragged.hovered, None);
     }
 
     #[test]
