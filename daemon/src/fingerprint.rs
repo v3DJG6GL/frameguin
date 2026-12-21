@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use frameguin_contract::DeviceResult;
 use frameguin_hardware::blink::{Event, Schedule};
 use frameguin_hardware::device::power_led::Blink;
 use zbus::blocking::fdo::DBusProxy;
@@ -65,20 +66,30 @@ pub fn follow(blink: Blink, last_used: Arc<Mutex<Instant>>) -> std::io::Result<(
                     }
                 }
                 wait(&heard, &mut schedule);
-                match blink.follow(&mut schedule, Instant::now()) {
-                    Ok(()) if failing => {
-                        eprintln!("blinking the power LED again");
-                        failing = false;
-                    }
-                    Err(e) if !failing => {
-                        eprintln!("could not blink the power LED: {e}");
-                        failing = true;
-                    }
-                    _ => {}
+                let outcome = blink.follow(&mut schedule, Instant::now());
+                if let Some(line) = news(&mut failing, outcome, &schedule) {
+                    eprintln!("{line}");
                 }
             }
         })
         .map(drop)
+}
+
+/// The journal's line for `outcome`, None where it changes nothing. A look
+/// that finds nothing due succeeds too, so only a run under way, its phase
+/// taken, ends a failure.
+fn news(failing: &mut bool, outcome: DeviceResult<()>, schedule: &Schedule) -> Option<String> {
+    match outcome {
+        Ok(()) if *failing && schedule.next().is_some() => {
+            *failing = false;
+            Some("blinking the power LED again".into())
+        }
+        Err(e) if !*failing => {
+            *failing = true;
+            Some(format!("could not blink the power LED: {e}"))
+        }
+        _ => None,
+    }
 }
 
 /// Hands a blinking LED back for the daemon's exit, logging a refusal:
@@ -279,12 +290,18 @@ fn is_reader(path: &ObjectPath<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
 
-    use frameguin_hardware::blink::Event;
+    use frameguin_contract::PowerLedControl;
+    use frameguin_hardware::blink::{Event, PHASE, Schedule};
+    use frameguin_hardware::device::power_led::PowerLed;
+    use frameguin_hardware::testing::{LedEc, Leds, Memory, Refusals, mirrors, ready};
     use zbus::Message;
     use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-    use super::{BUS_DRIVER, SERVICE, heard, reader};
+    use super::{BUS_DRIVER, SERVICE, heard, news, reader};
 
     const OWNER: &str = ":1.42";
     const READER: &str = "/net/reactivated/Fprint/Device/0";
@@ -369,6 +386,48 @@ mod tests {
             Some(Event::Restarted)
         );
         assert_eq!(owner, None);
+    }
+
+    fn reading(finger_present: bool) -> Event {
+        Event::Reader {
+            path: READER.into(),
+            finger_needed: Some(true),
+            finger_present: Some(finger_present),
+        }
+    }
+
+    #[test]
+    fn a_failure_is_over_only_once_the_led_blinks_again() {
+        let refusing = Arc::new(Refusals::default());
+        let leds = Leds {
+            refusing: refusing.clone(),
+            ..Leds::default()
+        };
+        let mirrors = mirrors(&Arc::new(Memory::default()), None, None);
+        let led = PowerLed::new(Arc::new(LedEc::default()), Box::new(leds), true, &mirrors);
+        ready(led.set_fingerprint_blink(true)).unwrap();
+        let (blink, t0) = (led.blink(), Instant::now());
+        let (mut schedule, mut failing) = (Schedule::default(), false);
+        let mut look = |schedule: &mut Schedule, now| {
+            let outcome = blink.follow(schedule, now);
+            news(&mut failing, outcome, schedule)
+        };
+        refusing.flash.store(true, Ordering::Relaxed);
+        schedule.hear(reading(false));
+        assert_eq!(
+            look(&mut schedule, t0).as_deref(),
+            Some("could not blink the power LED: trigger: permission denied")
+        );
+        assert_eq!(look(&mut schedule, t0 + PHASE), None);
+        refusing.flash.store(false, Ordering::Relaxed);
+        schedule.hear(reading(true));
+        assert_eq!(look(&mut schedule, t0 + PHASE * 2), None);
+        schedule.hear(reading(false));
+        assert_eq!(
+            look(&mut schedule, t0 + PHASE * 3).as_deref(),
+            Some("blinking the power LED again")
+        );
+        assert_eq!(look(&mut schedule, t0 + PHASE * 4), None);
     }
 
     #[test]
