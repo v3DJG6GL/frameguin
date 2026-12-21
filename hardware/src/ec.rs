@@ -12,8 +12,8 @@
 //! over HID ([`crate::touchpad`]).
 
 use std::num::NonZeroU32;
-use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use frameguin_contract::{self as contract, Board, DeviceError, DeviceResult, Platform};
 use framework_lib::chromium_ec::command::{EcCommands, EcRequestRaw};
@@ -195,25 +195,29 @@ fn i2c_block<const N: usize>(
 /// are read on the spot, a few are remembered, and nothing outside this module
 /// can tell which — that is what makes remembering more of them later a change
 /// here rather than everywhere. A value is remembered only where asking again
-/// could not change what the answer settles.
+/// could not change what the answer settles, and for no longer than that holds.
 pub(crate) struct Ec {
     driver: Mutex<CrosEc>,
     memo: Memo,
     platform: Platform,
 }
 
-/// What this run has already learned from the EC and will not ask for again.
+/// How long a pack's cycle count stands before it is asked again: a cycle
+/// takes hours to accumulate, and a followed fan curve can keep a run up for
+/// weeks.
+const CYCLE_COUNT_AGE: Duration = Duration::from_hours(1);
+
+/// What this run has already learned from the EC and will not ask for again,
+/// or not yet.
 ///
 /// Private, so a remembered answer can never become part of a caller's
 /// vocabulary: everything here is reached through the method that would
 /// otherwise have done the reading.
 #[derive(Default)]
 struct Memo {
-    /// The one value here that can change while it is held — see
-    /// [`Ec::cycle_count`]. A cycle takes hours to accumulate and this daemon
-    /// exits after five idle minutes, so "will not have changed" stands in for
-    /// the "cannot have changed" the rest of this struct is held to.
-    cycle_count: OnceLock<Option<u32>>,
+    /// The one value here that can change while it is held, so it is held with
+    /// when it was read — see [`Ec::cycle_count`].
+    cycle_count: Mutex<Option<(Instant, Option<u32>)>>,
     /// The PD controllers' versions, which the EC caches at controller
     /// bring-up and which two devices ask for at detection — the mainboard
     /// for the firmware it runs, the ports for how many controllers there
@@ -226,11 +230,28 @@ struct Memo {
 /// What has to be remembered is the *answer* rather than the success: a read
 /// that cannot arrive — a pack that keeps no cycle count, a board whose
 /// passthrough does not answer — would otherwise be asked again by every walk
-/// that wants it, and the battery block is walked every couple of seconds
-/// while the window's charge row is on screen. The daemon exits after five
-/// idle minutes, which bounds how long a remembered absence stands.
+/// that wants it.
 fn remembered<T: Clone>(slot: &OnceLock<Option<T>>, read: impl FnOnce() -> Option<T>) -> Option<T> {
     slot.get_or_init(read).clone()
+}
+
+/// [`remembered`] for an answer that moves, asked again once the one held is
+/// `age` old at `now`.
+fn remembered_for<T: Clone>(
+    slot: &Mutex<Option<(Instant, Option<T>)>>,
+    age: Duration,
+    now: Instant,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((read_at, answer)) = held.as_ref()
+        && now.duration_since(*read_at) < age
+    {
+        return answer.clone();
+    }
+    let answer = read();
+    *held = Some((now, answer.clone()));
+    answer
 }
 
 impl Ec {
@@ -268,14 +289,17 @@ impl Ec {
     /// dynamic half that every charger pass refreshes; the cycle count is the
     /// one value that both moves and is published as static.
     ///
-    /// Read once per daemon run and kept — see [`remembered`] for why the
-    /// answer is held even when it is "the pack will not say". A cycle takes
-    /// hours to accumulate and this daemon exits after five idle minutes, so
-    /// the held value is never older than the session asking for it.
+    /// Asked at most once per [`CYCLE_COUNT_AGE`], "the pack will not say"
+    /// included: the battery block is walked every couple of seconds while
+    /// the window's charge row is on screen, and each ask is a transfer to
+    /// the pack.
     fn cycle_count(&self) -> Option<u32> {
-        remembered(&self.memo.cycle_count, || {
-            Some(u32::from(self.sb_word(sbs::CYCLE_COUNT)?))
-        })
+        remembered_for(
+            &self.memo.cycle_count,
+            CYCLE_COUNT_AGE,
+            Instant::now(),
+            || Some(u32::from(self.sb_word(sbs::CYCLE_COUNT)?)),
+        )
     }
 
     /// When the pack was built, as `YYYY-MM-DD`, from the pack's own register:
@@ -1002,10 +1026,29 @@ fn charge_flow(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
     use super::{
-        ChargeSignals, FpLedBrightnessLevel, charge_ceiling, charge_flow, charge_percent, contract,
-        contract_deck_state, contract_power_led_level, div_round_closest, ec_power_led_level,
+        CYCLE_COUNT_AGE, ChargeSignals, FpLedBrightnessLevel, charge_ceiling, charge_flow,
+        charge_percent, contract, contract_deck_state, contract_power_led_level, div_round_closest,
+        ec_power_led_level, remembered_for,
     };
+
+    #[test]
+    fn a_cycle_count_is_kept_for_an_hour_and_read_again_after_it() {
+        let start = Instant::now();
+        let within = start + Duration::from_mins(59);
+        let past = start + CYCLE_COUNT_AGE;
+        for first in [Some(12), None] {
+            let slot = Mutex::new(None);
+            let ask = |now, answer| remembered_for(&slot, CYCLE_COUNT_AGE, now, || answer);
+            assert_eq!(ask(start, first), first);
+            assert_eq!(ask(within, Some(13)), first);
+            assert_eq!(ask(past, Some(13)), Some(13));
+            assert_eq!(ask(past, Some(14)), Some(13));
+        }
+    }
 
     #[test]
     fn a_ceiling_the_ec_holds_as_zero_reads_as_full() {
