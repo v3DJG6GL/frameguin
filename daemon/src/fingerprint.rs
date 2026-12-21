@@ -25,9 +25,10 @@ const READER_INTERFACE: &str = "net.reactivated.Fprint.Device";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const BUS_DRIVER: &str = "org.freedesktop.DBus";
 
-/// How often the thread looks round while nothing blinks: setting the
-/// switch wakes it, but the idle clock and the end of a sleep's pause
-/// are only seen by looking.
+/// How often the thread looks round while nothing blinks: every event and
+/// the switch wake it, but the end of a sleep's pause, with a wait still
+/// owed its blink, and an LED whose hand-back was refused are only seen by
+/// looking.
 const IDLE: Duration = Duration::from_secs(2);
 
 /// How long a connection the bus refused or closed waits before the next.

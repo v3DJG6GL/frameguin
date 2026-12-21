@@ -2,7 +2,7 @@
 //! answering as told.
 
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use async_io::Async;
@@ -931,8 +931,51 @@ fn a_sleep_hands_a_blinking_led_back_and_a_restore_lets_it_blink_again() {
     peer.run(|p| async move {
         root(&p).await.restore().await.unwrap();
     });
-    schedule.hear(reader(true, true));
-    schedule.hear(reader(true, false));
     blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
     assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+}
+
+#[test]
+fn a_wait_open_through_a_restore_blinks_after_the_level_is_written_back() {
+    let machine = Machine::new();
+    let mirrors = machine.mirrors();
+    let log = Log::default();
+    let mut devices = machine.devices(&mirrors);
+    let led = PowerLed::new(
+        machine.led.clone(),
+        Box::new(Leds {
+            log: log.clone(),
+            ..Leds::default()
+        }),
+        true,
+        &mirrors,
+    );
+    let blink = led.blink();
+    devices.power_led = Some(led);
+    let peer = serve_restoring(true, devices, mirrors.restore());
+    peer.run(|p| async move {
+        p.power_led.set_fingerprint_blink(true).await.unwrap();
+        root(&p).await.set_restore(true).await.unwrap();
+        p.battery.set_charge_limit(80).await.unwrap();
+        p.power_led.set_level(PowerLedLevel::Low).await.unwrap();
+        root(&p).await.prepare_sleep().await.unwrap();
+    });
+    machine.post_resends_its_own();
+    let schedule = Arc::new(Mutex::new(Schedule::default()));
+    schedule.lock().unwrap().hear(reader(true, false));
+    let look = {
+        let (blink, schedule) = (blink.clone(), schedule.clone());
+        move || {
+            blink
+                .follow(&mut schedule.lock().unwrap(), Instant::now())
+                .unwrap();
+        }
+    };
+    assert!(machine.charger.on_limit.set(Box::new(look.clone())).is_ok());
+    peer.run(|p| async move {
+        root(&p).await.restore().await.unwrap();
+    });
+    assert_eq!(*machine.charger.limit.lock().unwrap(), 80);
+    look();
+    assert_eq!(writes(&log), ["lit"]);
 }

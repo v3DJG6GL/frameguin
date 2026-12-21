@@ -301,8 +301,9 @@ impl Blink {
     }
 
     /// Does what `schedule` has due at `now`. A run is not started where
-    /// a sleep is near, and one ended by a level written is not resumed;
-    /// either tells the schedule its run is over. With the switch off
+    /// a sleep is near, and its wait is offered again by each call until
+    /// one may start; a run ended by a level written or by the sleep is not
+    /// resumed. With the switch off
     /// nothing runs, and the schedule is told so a wait still open when it
     /// comes back on is blinked for. A write the kernel refuses ends the
     /// run and hands the LED back; a hand-back it refuses is tried again on
@@ -325,7 +326,12 @@ impl Blink {
                 Due::Phase(lit) if blinking.holder.is_some() && Lead::may_start(&blinking, now) => {
                     lead.leds.flash(lit)
                 }
-                Due::Start | Due::Phase(_) => {
+                // Out of the loop, `due` answering the same start again.
+                Due::Start => {
+                    schedule.deferred();
+                    break;
+                }
+                Due::Phase(_) => {
                     schedule.interrupted();
                     Ok(())
                 }
@@ -483,6 +489,7 @@ mod tests {
     use super::{Brightness, KEY_BLINKING, KEY_BRIGHTNESS, PowerLed, Restorable};
     use crate::blink::{CAP, Event, PHASE, Schedule};
     use crate::mirror::Mirrors;
+    use crate::restore::SLEEP_PAUSE;
     use crate::state::Store;
     use crate::testing::{LedEc, Leds, Log, Memory, Refusals, mirrors, ready, writes};
 
@@ -785,6 +792,28 @@ mod tests {
         schedule.hear(waiting());
         blink.follow(&mut schedule, t0 + PHASE * 3).unwrap();
         assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+    }
+
+    #[test]
+    fn a_wait_begun_before_the_resume_blinks_once_the_pause_is_over() {
+        for resumed in [true, false] {
+            let (Bench { led, log, .. }, _) = switched_on(&FULL);
+            let (blink, t0) = (led.blink(), Instant::now());
+            let mut schedule = Schedule::default();
+            ready(blink.suspend_at(t0)).unwrap();
+            schedule.hear(waiting());
+            blink.follow(&mut schedule, t0 + PHASE).unwrap();
+            assert!(writes(&log).is_empty());
+            assert_eq!(schedule.next(), None);
+            let after = if resumed {
+                ready(blink.resume());
+                t0 + PHASE * 2
+            } else {
+                t0 + SLEEP_PAUSE
+            };
+            blink.follow(&mut schedule, after).unwrap();
+            assert_eq!(writes(&log), ["lit"]);
+        }
     }
 
     #[test]

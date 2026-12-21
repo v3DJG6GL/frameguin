@@ -125,6 +125,13 @@ impl Schedule {
         self.run = None;
     }
 
+    /// The start just answered was not let through, so the wait is still
+    /// owed its run.
+    pub fn deferred(&mut self) {
+        self.run = None;
+        self.spent = false;
+    }
+
     /// The switch is off: no run goes on, and the wait may have one when it
     /// comes back on unless the cap ended the last, since turning it on is
     /// asking for the prompt already waiting.
@@ -236,6 +243,20 @@ mod tests {
         schedule.interrupted();
         assert!(all_due(&mut schedule, t0 + PHASE).is_empty());
         assert_eq!(schedule.next(), None);
+    }
+
+    #[test]
+    fn a_start_not_let_through_is_owed_again() {
+        let t0 = Instant::now();
+        let mut schedule = Schedule::default();
+        schedule.hear(reader(Some(true), None));
+        assert_eq!(schedule.due(t0), Some(Due::Start));
+        schedule.deferred();
+        assert_eq!(schedule.next(), None);
+        assert_eq!(
+            all_due(&mut schedule, t0 + PHASE),
+            [Due::Start, Due::Phase(true)]
+        );
     }
 
     #[test]

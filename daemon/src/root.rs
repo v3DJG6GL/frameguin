@@ -74,12 +74,13 @@ impl Daemon {
         self.service.authorize(&header).await?;
         let resent = interface::resend_mirrors(server).await;
         let resumed = interface::resume_fans(server).await;
-        interface::resume_blink(server).await;
         let restored = if self.restore.enabled() {
             interface::each_restorable(server, Op::Restore).await
         } else {
             Ok(())
         };
+        // Last, since a level written back ends a run for its whole wait.
+        interface::resume_blink(server).await;
         resent.and(resumed).and(restored).map_err(fdo_error)
     }
 

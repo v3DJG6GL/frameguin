@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 
 use frameguin_contract::{
@@ -229,6 +229,8 @@ pub struct EcCharger {
     pub extender: bool,
     /// None on a charger whose registers nothing decodes.
     pub limiter: Option<ChargeLimiter>,
+    /// Run as a charge limit is written, for what else happens meanwhile.
+    pub on_limit: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for EcCharger {
@@ -241,6 +243,7 @@ impl Default for EcCharger {
             written: Mutex::default(),
             extender: true,
             limiter: Some(ChargeLimiter::Charger),
+            on_limit: OnceLock::new(),
         }
     }
 }
@@ -263,6 +266,9 @@ impl Charger for EcCharger {
 
     fn set_charge_limit(&self, percent: u8) -> DeviceResult<()> {
         *self.limit.lock().unwrap() = percent;
+        if let Some(meanwhile) = self.on_limit.get() {
+            meanwhile();
+        }
         Ok(())
     }
 
