@@ -21,12 +21,12 @@ use frameguin_wire::Bus;
 use crate::daemon::Daemon;
 use crate::{APP_ID, APP_NAME};
 
-/// `Copy` so a menu item can be built from the event it sends: the boxed
-/// handler runs more than once, and every variant here is a value rather
-/// than something owned.
-#[derive(Clone, Copy)]
+/// `Clone` so a menu item can be built from the event it sends: the boxed
+/// handler runs more than once.
+#[derive(Clone)]
 pub(crate) enum TrayEvent {
-    Show,
+    /// The window on screen, wherever it was.
+    Show(Option<ActivationToken>),
     /// The Readings window's battery page, which the menu's own reading heads.
     /// Carries nothing: the window reads for itself rather than being handed
     /// the summary the menu happens to hold.
@@ -46,6 +46,25 @@ pub(crate) enum TrayEvent {
     /// arrives, rather than inverting whatever the app believes by then.
     SetTouchscreen(bool),
     Quit,
+}
+
+/// The host's word that the user asked for a window, without which a Wayland
+/// compositor refuses to raise one.
+#[derive(Clone)]
+pub(crate) struct ActivationToken(String);
+
+impl ActivationToken {
+    /// The one that came with the event being handled, so asked for only
+    /// inside its handler. A host with none to give may send an empty one.
+    fn current() -> Option<Self> {
+        ksni::current_xdg_activation_token()
+            .filter(|token| !token.is_empty())
+            .map(Self)
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 pub(crate) struct TrayIcon {
@@ -81,7 +100,7 @@ impl ksni::Tray for TrayIcon {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(TrayEvent::Show);
+        self.send(TrayEvent::Show(ActivationToken::current()));
     }
 
     /// The menu renders from values pushed in earlier, which the EC and other
@@ -111,7 +130,9 @@ impl ksni::Tray for TrayIcon {
             vec![
                 StandardItem {
                     label: "Open".into(),
-                    activate: Box::new(|tray: &mut Self| tray.send(TrayEvent::Show)),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.send(TrayEvent::Show(ActivationToken::current()));
+                    }),
                     ..Default::default()
                 }
                 .into(),
@@ -152,7 +173,7 @@ impl ksni::Tray for TrayIcon {
 fn report_item(label: String, open: TrayEvent) -> ksni::MenuItem<TrayIcon> {
     ksni::menu::StandardItem {
         label,
-        activate: Box::new(move |tray: &mut TrayIcon| tray.send(open)),
+        activate: Box::new(move |tray: &mut TrayIcon| tray.send(open.clone())),
         ..Default::default()
     }
     .into()

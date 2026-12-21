@@ -9,6 +9,7 @@ mod confirm;
 mod daemon;
 mod failure;
 mod mapped;
+mod raise;
 mod reading;
 mod report;
 mod synced;
@@ -122,19 +123,8 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // and a session whose first dial failed pays the dial again only
             // for a click that needs it, never for Show or Quit.
             match event {
-                TrayEvent::Show => {
-                    let window = state.window_for(&app).0;
-                    window.unminimize();
-                    // A tray event has no activation token, so raising an
-                    // already-mapped window is denied by Wayland focus-
-                    // stealing prevention. Remapping sidesteps that: a
-                    // freshly mapped window is granted focus by the
-                    // compositor's new-window policy. Costs the remembered
-                    // window position, which Wayland doesn't keep anyway.
-                    if window.is_visible() && !window.is_active() {
-                        window.set_visible(false);
-                    }
-                    window.present();
+                TrayEvent::Show(token) => {
+                    raise::open(&state.window_for(&app).0, token.as_ref());
                 }
                 // Tray presets call the shared write rather than writing by
                 // moving the widget: a widget already showing the requested

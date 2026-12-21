@@ -220,7 +220,9 @@ it and the non-obvious constraints.
   the rule both timers and subscriptions obey, that nothing repeats while its
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
-  remembers. `about.rs` is the report and the dialog that renders it,
+  remembers. `raise.rs` is how the tray brings the main window to the
+  front, the choice kept apart from the GTK calls so it is testable without
+  a window. `about.rs` is the report and the dialog that renders it,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
   tellings open with, the toast a window or dialog shows, and the notification a
@@ -391,7 +393,9 @@ it and the non-obvious constraints.
   "toggle" would invert whatever
   the app believed by the time it landed, which is the command-channel mistake
   above in its other form — there a widget's position stood in for the
-  command, here the gesture would.
+  command, here the gesture would. Open carries the activation token the
+  host sent, the only thing a Wayland compositor raises a window for; without
+  one the window is remapped, which loses its place on screen.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth
