@@ -600,7 +600,9 @@ the product it was read from.
   `multi-user.target` and the sleep targets and calling `Restore` on the
   root interface — a call rather than a restart, so a daemon still up from
   before the sleep is the one told, and one activated by the call restores
-  in the same method. The daemon never restores on its own start: it is
+  in the same method. `install.sh` starts the unit too once it has replaced
+  the daemon, a followed curve having ended with the old one. The daemon
+  never restores on its own start: it is
   activated by any client and exits idle, so a restore on every start would
   switch the touchscreen off hours into a run because a lid opening had
   switched it on, and the unit already covers the boot — a session starts

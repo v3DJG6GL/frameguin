@@ -64,6 +64,9 @@ if [ "${1:-}" = "--uninstall" ]; then
     # Stop running instances first: the resident tray app would otherwise
     # linger as a broken ghost after its binary and daemon are removed.
     pkill -x frameguin 2>/dev/null || true
+    # A fixed fan duty outlives the daemon, and nothing left installed could
+    # hand the fans back.
+    systemctl start frameguin-sleep.service 2>/dev/null || true
     systemctl stop frameguin-daemon.service 2>/dev/null || true
     systemctl disable frameguin-restore.service 2>/dev/null || true
     systemctl disable frameguin-sleep.service 2>/dev/null || true
@@ -178,6 +181,10 @@ systemctl enable frameguin-sleep.service
 systemctl reload dbus 2>/dev/null || busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig || true
 # Restart the daemon if a previous version is running; activation restarts it on demand.
 systemctl stop frameguin-daemon.service 2>/dev/null || true
+# A followed fan curve ends with the daemon that followed it, and a daemon
+# writes nothing back on its own start. Asked whether or not one was running:
+# an upgrade that uninstalls first has already stopped it.
+systemctl start frameguin-restore.service 2>/dev/null || true
 
 if [ -n "$app_was_running" ] && [ -n "${SUDO_USER:-}" ]; then
     if systemd-run --machine="$SUDO_USER@.host" --user --collect \

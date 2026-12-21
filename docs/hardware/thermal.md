@@ -295,9 +295,10 @@ pick different sensors.
   a curve does after a boot; the EC's own logic, being what every event
   leaves the fans on, is never written back.
 - A daemon told to stop hands a followed curve's fans back to the EC and
-  leaves a fixed duty in place. One that crashes leaves the last duty it
-  wrote until the next sleep, whose `PrepareSleep` starts a fresh daemon
-  and writes auto whatever is recorded, or the next reboot.
+  leaves a fixed duty in place, which is why uninstalling writes auto
+  through `PrepareSleep` before the daemon goes. One that crashes leaves
+  the last duty it wrote until the next sleep, whose `PrepareSleep` starts a
+  fresh daemon and writes auto whatever is recorded, or the next reboot.
 - Every cell is from the source, untested.
 
 ### Observed

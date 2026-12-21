@@ -338,6 +338,6 @@ list: presence is the interface being on the bus, and the features a device
 offers beyond presence travel on its own interface. The root interface
 carries only what belongs to no device — the board, the inventory, the
 daemon's build, and the restore switch with the `Restore` call that
-`frameguin-restore.service` makes after a boot and a resume, and the
-`PrepareSleep` call `frameguin-sleep.service` makes before a sleep, which
-hands the fans back to the EC.
+`frameguin-restore.service` makes after a boot, a resume and an install,
+and the `PrepareSleep` call `frameguin-sleep.service` makes before a sleep
+and an uninstall, which hands the fans back to the EC.
