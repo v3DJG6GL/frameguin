@@ -23,7 +23,8 @@ enum Answer {
     Present,
     /// A compositor denies raising a window to an app with no activation
     /// token, but grants focus to a freshly mapped one. The compositor then
-    /// places it anew, so its position is lost.
+    /// places it anew, so only the main window comes back where it was, and
+    /// only where `kwin.rs` has a spot for it.
     Remap,
 }
 

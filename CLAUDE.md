@@ -222,7 +222,11 @@ it and the non-obvious constraints.
   drops it on unmap, so stopping is a `Drop` rather than something each caller
   remembers. `raise.rs` is what the tray does to the app's windows — show,
   raise or, for its icon alone, hide — the choice kept apart from the GTK
-  calls so it is testable without a window. `about.rs` is the report and the
+  calls so it is testable without a window. `kwin.rs` is where that window
+  comes back to: the spot the user left it at, kept in `window.ini` beside
+  the app's other files, and the script that has KWin put it there.
+  `kwin/spot.rs` is the spot and what the script is told, `kwin/script.js`
+  what runs inside KWin. `about.rs` is the report and the
   dialog that renders it,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
@@ -405,10 +409,28 @@ it and the non-obvious constraints.
   active one and otherwise showing or raising it. The menu's Open is a state
   like the rest and never hides, and so are the lines opening Readings. All
   carry the activation token the host sent, the only thing a Wayland
-  compositor raises a window for; without one the window is remapped, which
-  loses its place on screen. Hiding loses it as well: a compositor places a
-  window anew each time it is mapped, and GTK offers no way to ask for the
-  old place.
+  compositor raises a window for; without one the window is remapped, and a
+  compositor places a window anew each time it is mapped.
+- The main window comes back to where the user dragged it through a script
+  loaded into KWin, in a Plasma session on Wayland and nowhere else. An app
+  is told no position there and can ask for none, and a KWin window rule set
+  to Remember forgets the position at logout. KWin has the session
+  management protocol made for this; once GTK offers it to apps, `kwin.rs`,
+  its directory, `Keeper` in `main.rs` and the script's CI step go. Until
+  then: the script is loaded for every opening before the window is mapped,
+  so a path that maps the main window goes through `window_to_open`, which
+  nothing checks. The wait is bounded, and a KWin that refuses or stays
+  silent costs the position and never the window. The script places the
+  window as KWin adds it, which is before its first frame. What it needs of
+  the app comes in its text, a reply over the bus arriving a frame late,
+  and what needs the panels and monitors of that moment, holding the window
+  in the free area, is decided inside it. It knows the window by the app's
+  pid and the title, which the other windows do not share, and acts on a
+  user's drag alone: a tile, a maximized window and a position KWin chose
+  are not recorded. Any client on the
+  session bus can call the interface the script reports to, so it does
+  nothing but record a position, checked on arrival and escaped into the
+  script.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth

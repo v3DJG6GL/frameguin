@@ -67,6 +67,8 @@ jobs:
           # The daemon's tests want zbus with its p2p feature, so zbus and
           # what sits above it are built once more for the test targets.
           cargo test --workspace --release
+          # KWin runs this one, not the app, so no cargo test reaches it.
+          node --test app/src/kwin/script.test.js
 
       - name: Build the tarball
         run: ./packaging/build-tarball.sh

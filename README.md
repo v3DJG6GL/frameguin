@@ -41,6 +41,9 @@ GNOME) shows the window, or hides it when it is the one in use. Closing the
 window hides it to the tray; **Quit** exits. Enable **Start at login** in
 Preferences to start directly in the tray.
 
+On KDE Plasma with Wayland, the window opens where you last moved it to, also
+after a new login.
+
 <p align="center">
   <img src="docs/screenshots/tray.png" alt="The Frameguin tray menu: the charger and battery, the charge limit and charge speed, and the touchscreen" width="280">
 </p>

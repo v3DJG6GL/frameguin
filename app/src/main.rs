@@ -8,6 +8,7 @@ mod autostart;
 mod confirm;
 mod daemon;
 mod failure;
+mod kwin;
 mod mapped;
 mod raise;
 mod reading;
@@ -28,6 +29,7 @@ use gtk4::glib;
 use crate::confirm::Confirmations;
 use crate::daemon::Daemon;
 use crate::failure::Notifier;
+use crate::kwin::Keeper;
 use crate::reading::Feed;
 use crate::report::status::{self, Target};
 use crate::tray::{TrayEvent, TrayIcon, refresh_tray};
@@ -42,6 +44,9 @@ const APP_NAME: &str = "Frameguin";
 struct AppState {
     window: RefCell<Option<(adw::ApplicationWindow, Rc<Ui>)>>,
     tray: RefCell<Option<ksni::blocking::Handle<TrayIcon>>>,
+    /// Set once the application is on the bus, and None for good where the
+    /// session is not Plasma's.
+    keeper: RefCell<Option<Rc<Keeper>>>,
     daemon: Rc<Daemon>,
     /// Here rather than on either window: the Readings window can be open with
     /// no main window built, and the main window outlives it.
@@ -55,6 +60,7 @@ impl AppState {
         Self {
             window: RefCell::default(),
             tray: RefCell::default(),
+            keeper: RefCell::default(),
             feed: Rc::new(Feed::new(daemon.clone())),
             daemon,
             confirmations: Rc::new(Confirmations::load()),
@@ -73,6 +79,17 @@ impl AppState {
             )
         })
         .clone()
+    }
+
+    /// The main window, ready to be shown or raised. One in use is not about to
+    /// be mapped, so there is nothing to wait for.
+    async fn window_to_open(&self, app: &adw::Application) -> gtk4::Window {
+        let window = self.window_for(app).0;
+        let keeper = self.keeper.borrow().clone();
+        if let Some(keeper) = keeper.filter(|_| !window.is_active()) {
+            keeper.prepare().await;
+        }
+        window.upcast()
     }
 
     fn shown_ui(&self) -> Option<Rc<Ui>> {
@@ -124,10 +141,12 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // for a click that needs it, never for Show or Quit.
             match event {
                 TrayEvent::IconClicked(token) => {
-                    raise::icon_clicked(state.window_for(&app).0.upcast_ref(), token.as_ref());
+                    let window = state.window_to_open(&app).await;
+                    raise::icon_clicked(&window, token.as_ref());
                 }
                 TrayEvent::Show(token) => {
-                    raise::open(state.window_for(&app).0.upcast_ref(), token.as_ref());
+                    let window = state.window_to_open(&app).await;
+                    raise::open(&window, token.as_ref());
                 }
                 // Tray presets call the shared write rather than writing by
                 // moving the widget: a widget already showing the requested
@@ -234,8 +253,27 @@ fn main() -> glib::ExitCode {
     let startup_state = state.clone();
     app.connect_startup(move |app| {
         report::status::style();
+        startup_state.keeper.replace(Keeper::new(app).map(Rc::new));
         setup_tray(app, startup_state.clone());
     });
-    app.connect_activate(move |app| state.window_for(app).0.present());
+    let activate_state = state.clone();
+    app.connect_activate(move |app| {
+        // Built before anything is awaited, a window being what keeps an app
+        // with no tray running.
+        let window = activate_state.window_for(app).0;
+        if activate_state.keeper.borrow().is_none() {
+            window.present();
+            return;
+        }
+        let (app, state) = (app.clone(), activate_state.clone());
+        glib::spawn_future_local(async move {
+            state.window_to_open(&app).await.present();
+        });
+    });
+    app.connect_shutdown(move |_| {
+        if let Some(keeper) = &*state.keeper.borrow() {
+            keeper.unload();
+        }
+    });
     app.run()
 }
