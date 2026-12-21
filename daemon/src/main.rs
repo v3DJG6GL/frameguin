@@ -17,12 +17,14 @@ use zbus::Connection;
 const IDLE_EXIT: Duration = Duration::from_mins(5);
 
 fn main() -> zbus::Result<()> {
-    let stop_signals = curve::hold_stop_signals()
-        .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
-        .ok();
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();
+    // Held only once detection is done, so a start hung in it can still be
+    // stopped: no thread is there to take the signals before then.
+    let stop_signals = curve::hold_stop_signals()
+        .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
+        .ok();
     let fans = detected.devices.thermal.as_ref().map(Thermal::fans);
     if let Some(signals) = stop_signals {
         curve::release_on_stop(signals, fans.clone())?;
