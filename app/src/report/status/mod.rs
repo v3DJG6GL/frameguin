@@ -7,6 +7,7 @@
 mod battery;
 mod battery_extender;
 mod chassis;
+mod ec_log;
 mod layers;
 mod ports;
 mod privacy_switches;
@@ -183,6 +184,10 @@ async fn fill(
         if controls.privacy_switches.is_some() {
             privacy_switches::add(sidebar, section, feed);
         }
+    }
+    if let Some(control) = &controls.ec_log {
+        let section = sidebar.section("System");
+        ec_log::add(sidebar, section, control, writes);
     }
     if sidebar.sections.borrow().is_empty() {
         sidebar.pages.add_child(

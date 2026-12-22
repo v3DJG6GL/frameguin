@@ -104,6 +104,7 @@ Every heading in the file appears here.
 | Firmware versions | Read | Read | Read, BIOS and EC only | Read, BIOS only | Read, BIOS and EC only |
 | Part identities and serials | Read | Read | Read, the battery's | — | Read, the mainboard's type |
 | Flashing firmware | — | Set: EC, cards, keyboard controller | — | — | — |
+| EC restarts, whether it crashed, and forced power-offs | Read | Read | — | — | — |
 | EC console, panic, raw host commands | — | Read | — | — | — |
 
 ## Persistence and platforms

@@ -602,6 +602,64 @@ pub struct Throttle {
     pub forced: Vec<ThrottleSource>,
 }
 
+/// Why the EC last restarted.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+#[zvariant(signature = "s")]
+#[serde(rename_all = "kebab-case")]
+pub enum ResetReason {
+    Watchdog,
+    Brownout,
+    Hibernate,
+    ResetPin,
+    Hard,
+    Soft,
+    PowerOn,
+    /// A flag this vocabulary has no name for.
+    Other,
+}
+
+/// Why the EC cut the host's power or reset it.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+#[zvariant(signature = "s")]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerOffCause {
+    Overheating,
+    CriticalBattery,
+    /// A power button held, the machine's own or a USB-C peripheral's.
+    Forced,
+    /// A supply rail that failed or never came up.
+    PowerFault,
+    /// The host was not up seconds after its power came on, and the EC starts
+    /// it again.
+    FailedStart,
+    /// A cause this vocabulary has no name for.
+    Other,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PowerOff {
+    pub cause: PowerOffCause,
+    /// In Unix seconds, off by the EC clock's drift since, and late by 49.7
+    /// days for each full 49.7 days of the entry's age.
+    pub at: u64,
+}
+
+/// What the EC holds of its own last restart and of the power-offs it has
+/// forced since.
+#[derive(Serialize, Deserialize, Type, Clone, PartialEq, Eq, Debug)]
+pub struct EcLog {
+    /// In Unix seconds, off by the EC clock's drift since, and late once the
+    /// EC has run 49.7 days, where its counter wraps.
+    pub started: u64,
+    /// The most specific of the flags one restart set, and None where the EC
+    /// holds none.
+    pub reset: Option<ResetReason>,
+    /// None where the EC refused the read.
+    pub crashed: Option<bool>,
+    /// Newest first.
+    pub power_offs: Vec<PowerOff>,
+}
+
 /// A temperature sensor the EC reported present.
 #[derive(Serialize, Deserialize, Type, Clone, PartialEq, Eq, Debug)]
 pub struct Sensor {

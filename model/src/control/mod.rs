@@ -3,6 +3,7 @@
 pub mod battery;
 pub mod charging_led;
 pub mod chassis;
+pub mod ec_log;
 pub mod ports;
 pub mod power_led;
 pub mod privacy_switches;
@@ -15,8 +16,8 @@ use std::rc::Rc;
 
 use frameguin_contract::{
     BatteryControl, Board, BoardControl, ChargingLedControl, ChassisControl, DeviceError,
-    DeviceResult, PortsControl, PowerLedControl, PrivacySwitchesControl, ThermalControl,
-    TouchpadControl, TouchscreenControl, UsbControl,
+    DeviceResult, EcLogControl, PortsControl, PowerLedControl, PrivacySwitchesControl,
+    ThermalControl, TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 /// Whether a device is there, decided by the device's own path: a read the
@@ -46,6 +47,7 @@ pub struct Controls<C> {
     pub privacy_switches: Option<Rc<privacy_switches::PrivacySwitches<C>>>,
     pub thermal: Option<Rc<thermal::Thermal<C>>>,
     pub usb: Option<Rc<usb::Usb<C>>>,
+    pub ec_log: Option<Rc<ec_log::EcLog<C>>>,
 }
 
 impl<
@@ -59,7 +61,8 @@ impl<
         + ChassisControl
         + PrivacySwitchesControl
         + ThermalControl
-        + UsbControl,
+        + UsbControl
+        + EcLogControl,
 > Controls<C>
 {
     /// Asks each control's device to detect itself. Fails only where the
@@ -87,6 +90,7 @@ impl<
                 .map(Rc::new),
             thermal: thermal::Thermal::detect(control).await?.map(Rc::new),
             usb: usb::Usb::detect(control).await?.map(Rc::new),
+            ec_log: ec_log::EcLog::detect(control).await?.map(Rc::new),
             board,
         })
     }
@@ -118,6 +122,7 @@ mod tests {
         assert!(controls.privacy_switches.is_some());
         assert!(controls.thermal.is_some());
         assert!(controls.usb.is_some());
+        assert!(controls.ec_log.is_some());
     }
 
     #[test]
@@ -133,6 +138,7 @@ mod tests {
         assert!(controls.privacy_switches.is_none());
         assert!(controls.thermal.is_none());
         assert!(controls.usb.is_none());
+        assert!(controls.ec_log.is_none());
     }
 
     #[test]
@@ -150,6 +156,7 @@ mod tests {
         assert!(controls.privacy_switches.is_some());
         assert!(controls.thermal.is_some());
         assert!(controls.usb.is_some());
+        assert!(controls.ec_log.is_some());
     }
 
     #[test]

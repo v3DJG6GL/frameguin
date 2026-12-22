@@ -14,8 +14,8 @@ use crate::error::DeviceResult;
 use crate::vocabulary::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
-    DeckMode, DeckState, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel, PrivacyState,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    DeckMode, DeckState, EcLog, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel,
+    PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
 /// The machine every device is on; fixed for the implementor's run.
@@ -108,6 +108,11 @@ pub trait ChassisControl {
 
 pub trait PrivacySwitchesControl {
     async fn switches(&self) -> DeviceResult<PrivacyState>;
+}
+
+/// Read-only, and fixed for as long as the host is up.
+pub trait EcLogControl {
+    async fn log(&self) -> DeviceResult<EcLog>;
 }
 
 /// Read-only: the fan follows the EC's own curve.

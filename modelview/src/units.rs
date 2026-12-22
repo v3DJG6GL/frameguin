@@ -1,5 +1,5 @@
-//! Volts, amps and watts as a reader sees them, one rule per unit and
-//! [`Kind`].
+//! Volts, amps, watts and lengths of time as a reader sees them, one rule per
+//! unit, and per [`Kind`] for an electrical one.
 
 use crate::words::{joined, span, trimmed};
 
@@ -96,6 +96,30 @@ pub fn watts(millivolts: u32, milliamps: u32, kind: Kind) -> String {
 pub fn watt_hours(milliamp_hours: u32, millivolts: u32) -> String {
     let watt_hours = f64::from(milliamp_hours) * f64::from(millivolts) / 1_000_000.0;
     spell(watt_hours, 1, "Wh", Kind::Static)
+}
+
+pub(crate) const SECONDS_PER_MINUTE: u32 = 60;
+const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
+const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+
+/// To the minute under a day, and to the hour from a day on.
+pub(crate) fn duration(seconds: u32) -> String {
+    let days = seconds / SECONDS_PER_DAY;
+    let hours = seconds % SECONDS_PER_DAY / SECONDS_PER_HOUR;
+    let minutes = seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
+    match (days, hours, minutes) {
+        (0, 0, 0) => "under a minute".to_owned(),
+        (0, 0, _) => format!("{minutes} min"),
+        (0, _, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{} {hours} h", days_label(days)),
+    }
+}
+
+pub(crate) fn days_label(days: impl Into<u32>) -> String {
+    match days.into() {
+        1 => "1 day".to_owned(),
+        days => format!("{days} days"),
+    }
 }
 
 #[cfg(test)]

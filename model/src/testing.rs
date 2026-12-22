@@ -6,11 +6,11 @@ use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChargingLedControl, ChargingLedFeature,
     ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState,
-    DeviceError, DeviceResult, ExtenderStage, ExtenderState, Fan, FanDuty, NO_CHARGE_LIMIT,
-    PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel, PrivacyState,
-    PrivacySwitchesControl, Sensor, SensorReading, Temperature, ThermalControl, ThermalFeature,
-    ThermalLayout, ThermalState, Thresholds, Throttle, ThrottleSource, TouchpadControl,
-    TouchscreenControl, UsbControl,
+    DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage, ExtenderState, Fan, FanDuty,
+    NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
+    PrivacyState, PrivacySwitchesControl, Sensor, SensorReading, Temperature, ThermalControl,
+    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, ThrottleSource,
+    TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::fixtures::card;
@@ -89,6 +89,7 @@ pub(crate) struct Machine {
     pub(crate) privacy_switches: Fault,
     pub(crate) thermal: Fault,
     pub(crate) usb: Fault,
+    pub(crate) ec_log: Fault,
     pub(crate) charge_limit: Fault,
     pub(crate) extender: Cell<bool>,
     /// What limits the charge rate, and None on a battery not offering it.
@@ -120,6 +121,7 @@ impl Default for Machine {
             privacy_switches: Fault::default(),
             thermal: Fault::default(),
             usb: Fault::default(),
+            ec_log: Fault::default(),
             charge_limit: Fault::default(),
             extender: Cell::new(false),
             limiter: Cell::new(None),
@@ -154,7 +156,8 @@ impl Machine {
             chassis: Fault::failing(error.clone()),
             privacy_switches: Fault::failing(error.clone()),
             thermal: Fault::failing(error.clone()),
-            usb: Fault::failing(error),
+            usb: Fault::failing(error.clone()),
+            ec_log: Fault::failing(error),
             ..Self::default()
         })
     }
@@ -273,6 +276,17 @@ impl PrivacySwitchesControl for Machine {
         self.privacy_switches.read(PrivacyState {
             camera: true,
             microphone: false,
+        })
+    }
+}
+
+impl EcLogControl for Machine {
+    async fn log(&self) -> DeviceResult<EcLog> {
+        self.ec_log.read(EcLog {
+            started: 0,
+            reset: None,
+            crashed: None,
+            power_offs: Vec::new(),
         })
     }
 }

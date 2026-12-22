@@ -172,6 +172,15 @@ pub trait Usb {
     async fn get_attached(&self) -> zbus::Result<Vec<Attached>>;
 }
 
+/// Absent from the bus where the EC does not answer the uptime command.
+#[zbus::proxy(
+    interface = "io.github.valeronm.Frameguin1.EcLog",
+    gen_blocking = false
+)]
+pub trait EcLog {
+    async fn get_log(&self) -> zbus::Result<frameguin_contract::EcLog>;
+}
+
 /// Every device interface's proxy, dialled together: the one list of what
 /// the daemon can serve, so a caller at either end cannot hold a shorter
 /// one.
@@ -187,6 +196,7 @@ pub struct Proxies {
     pub privacy_switches: PrivacySwitchesProxy<'static>,
     pub thermal: ThermalProxy<'static>,
     pub usb: UsbProxy<'static>,
+    pub ec_log: EcLogProxy<'static>,
 }
 
 impl Proxies {
@@ -205,6 +215,7 @@ impl Proxies {
             privacy_switches: proxy(conn).await?,
             thermal: proxy(conn).await?,
             usb: proxy(conn).await?,
+            ec_log: proxy(conn).await?,
         })
     }
 }

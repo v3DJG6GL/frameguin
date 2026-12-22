@@ -19,6 +19,8 @@ Every heading in the file appears here.
 - [Opening the EC](#opening-the-ec)
 - [The uptime clock](#the-uptime-clock)
 - [EC restarts](#ec-restarts)
+- [Forced power-offs](#forced-power-offs)
+- [The crash record](#the-crash-record)
 - [Which board the EC tree calls this machine](#which-board-the-ec-tree-calls-this-machine)
 - [Open](#open)
 - [Sources](#sources)
@@ -57,7 +59,7 @@ Every heading in the file appears here.
 | `time_since_ec_boot_ms` | milliseconds since the EC booted, 32 bits; a sysjump does not reset it |
 | `ap_resets_since_ec_boot` | how many times the EC reset the host |
 | `ec_reset_flags` | why the EC last reset |
-| `recent_ap_reset` | the last four host resets and their causes |
+| `recent_ap_reset` | the last four [forced power-offs](#forced-power-offs) and their causes |
 
 - Nothing in it is an identity: no boot id, no restart counter. Whether the
   EC is still the one that took a write is answered by comparing how far its
@@ -79,6 +81,61 @@ Every heading in the file appears here.
   empty restarts the EC and clears everything it held in RAM.
 - Consequence: the EC's uptime shows that it restarted and not why, so a
   boot that followed a flat battery is no evidence about a reboot.
+
+## Forced power-offs
+
+`report_ap_reset` logs a cause and the EC's uptime. Every board's
+`chipset_force_shutdown` calls it, and only while the host is on.
+
+- A shutdown the host asked for is not logged, and neither is the EC's own
+  start, the chipset being off by then.
+- A supply rail that fails is logged on `sakura`, `dogwood`, `hx20` and
+  `hx30` alone, and not on every path there: the other boards' power
+  sequences cut the power without the call.
+- The log is four entries, answered oldest first, an empty slot having a
+  time of zero.
+- It is in RAM that no Framework board preserves (`CONFIG_PRESERVE_LOGS`),
+  so an EC restart empties it, waking from hibernation included. On battery
+  every board but `hx20` and `hx30` hibernates 30 s after the host powers off
+  (`CONFIG_PLATFORM_EC_HIBERNATE_DELAY_SEC`), so a power-off there is seen
+  only where the machine is started again before that.
+- A time logged before the uptime counter wrapped is larger than the uptime.
+  The difference still comes out right in 32 bits for an entry under 49.7
+  days old; an older one reads as 49.7 days more recent.
+- A date worked out from an entry is off by the EC clock's drift since it was
+  logged: 1% of 30 days is seven hours.
+
+| Cause | Code | Logged for |
+|---|---|---|
+| `CHIPSET_RESET_HANG_REBOOT` | `0x0002` | a host whose eSPI virtual wires are not ready 3 to 5 s after power-up, which the EC then starts again; `azalea` and `lotus`, and `lilac` and `tulip` built from them |
+| `CHIPSET_SHUTDOWN_POWERFAIL`, `_WAIT` | `0x8000`, `0x8004` | a supply rail that failed or never came up |
+| `CHIPSET_SHUTDOWN_BOARD_CUSTOM` | `0x8002` | the power button held for 4 s, where the board has that path |
+| `CHIPSET_SHUTDOWN_BATTERY_CRIT` | `0x8005` | a critically low battery |
+| `CHIPSET_SHUTDOWN_G3` | `0x8007` | the power button held for 8 s, 4 s on `hx30`, a USB-C peripheral's included |
+| `CHIPSET_SHUTDOWN_THERMAL` | `0x8008` | a sensor above its [halt threshold](thermal.md#thresholds) |
+
+- A button still held about 4 s after `G3` is logged resets the EC, which
+  empties the log of it.
+- `CHIPSET_SHUTDOWN_BUTTON`, `0x8009`, has no caller in what these boards
+  build.
+
+### Observed
+
+| Setup | Reading |
+|---|---|
+| a machine that woke from hibernation and has not been forced off since | reset flags power-on and hibernate together, and an empty log |
+
+## The crash record
+
+`EC_CMD_GET_PANIC_INFO` answers the registers the EC saved as it crashed,
+and nothing where it holds no record.
+
+- The record outlives the restart the crash caused, and carries no time. That
+  restart sets the soft reset flag (`panic_reboot`), as any other the EC
+  makes of itself does.
+- Version 0 marks the record as read by the host and keeps it. Version 1
+  takes a flag that leaves it unmarked, which `framework_lib`'s
+  `get_panic_info` sets wherever the firmware has that version.
 
 ## Which board the EC tree calls this machine
 
@@ -142,7 +199,9 @@ Nothing.
 
 - [FrameworkComputer/EmbeddedController](https://github.com/FrameworkComputer/EmbeddedController)
   — `include/ec_commands.h` for `EC_CMD_GET_UPTIME_INFO`'s response and its
-  comment on the timebase; `common/version.c` and `util/getversion.sh` for
+  comment on the timebase; `common/uptime.c`, `common/ap_reset_log.c` and
+  `common/panic_output.c` for the power-off log and the crash record;
+  `common/version.c` and `util/getversion.sh` for
   the build string; each board's `src/power_sequence.c` for
   `power_chipset_init`; `zephyr/program/framework/*/project.conf` and
   `desktop_program.conf` for the family options; the README on the

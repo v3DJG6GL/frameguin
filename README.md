@@ -24,7 +24,8 @@ Two companion windows show what your machine is doing and what is inside it:
 
 - **Readings** — live battery health and power draw, USB-C port attachments and
   negotiated power (with per-port switches), battery extender, chassis and input
-  deck state, privacy switches, and temperatures and fans.
+  deck state, privacy switches, temperatures and fans, and the embedded
+  controller's last restart and forced power-offs.
 - **Hardware** — detected parts with their identity and firmware versions.
 
 <p align="center">

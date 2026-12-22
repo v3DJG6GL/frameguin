@@ -8,6 +8,7 @@ pub mod battery;
 pub mod charging_led;
 pub mod chassis;
 pub mod date;
+pub mod ec_log;
 pub mod extender;
 pub mod part;
 pub mod port;

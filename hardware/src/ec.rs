@@ -28,6 +28,7 @@ use framework_lib::chromium_ec::{CrosEc, CrosEcDriver, EcError, EcResponseStatus
 use framework_lib::power;
 
 use crate::charger;
+use crate::ec_log::RawUptime;
 use crate::extender;
 use crate::lifetime::EcBoot;
 use crate::part::{self, Identity};
@@ -104,6 +105,14 @@ pub trait ChassisEc: Send + Sync {
 
 pub trait PrivacyEc: Send + Sync {
     fn privacy_switches(&self) -> DeviceResult<contract::PrivacyState>;
+}
+
+/// What the EC keeps of its own restarts and of the power-offs it forced.
+pub trait EcLogEc: Send + Sync {
+    fn uptime(&self) -> DeviceResult<RawUptime>;
+    /// Whether the EC holds a record of a crash. On firmware with version 0
+    /// of the command alone, asking marks the record as read by the host.
+    fn panic_recorded(&self) -> DeviceResult<bool>;
 }
 
 /// What the thermal device needs of the EC: the memmap's thermal bytes, a
@@ -336,8 +345,11 @@ impl Ec {
 
     /// When the EC booted, from its uptime and the wall clock read together.
     pub(crate) fn boot(&self) -> DeviceResult<EcBoot> {
-        let uptime = uptime_secs(&self.ec()).map_err(device_error)?;
-        Ok(EcBoot::from_clocks(uptime, unix_now()))
+        let raw = uptime_info(&self.ec()).map_err(device_error)?;
+        Ok(EcBoot::from_clocks(
+            u64::from(raw.uptime_ms) / 1000,
+            unix_now(),
+        ))
     }
 }
 
@@ -490,6 +502,17 @@ impl PrivacyEc for Ec {
     fn privacy_switches(&self) -> DeviceResult<contract::PrivacyState> {
         let (microphone, camera) = self.ec().get_privacy_info().map_err(device_error)?;
         Ok(contract::PrivacyState { camera, microphone })
+    }
+}
+
+impl EcLogEc for Ec {
+    fn uptime(&self) -> DeviceResult<RawUptime> {
+        uptime_info(&self.ec()).map_err(device_error)
+    }
+
+    fn panic_recorded(&self) -> DeviceResult<bool> {
+        let record = self.ec().get_panic_info().map_err(device_error)?;
+        Ok(!record.is_empty())
     }
 }
 
@@ -780,19 +803,20 @@ pub(crate) const fn lifts_current_limit_on_sleep(platform: Platform) -> bool {
     pre_zephyr(platform)
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
 }
 
-/// Seconds since the EC last booted.
-fn uptime_secs(ec: &CrosEc) -> EcResult<u64> {
-    let uptime_ms = EcRequestGetUptimeInfo {}
-        .send_command(ec)?
-        .time_since_ec_boot;
-    Ok(u64::from(uptime_ms) / 1000)
+fn uptime_info(ec: &CrosEc) -> EcResult<RawUptime> {
+    let answer = EcRequestGetUptimeInfo {}.send_command(ec)?;
+    Ok(RawUptime {
+        uptime_ms: answer.time_since_ec_boot,
+        reset_flags: answer.ec_reset_flags,
+        resets: { answer.recent_ap_resets }.map(|entry| (entry.reset_cause, entry.reset_time_ms)),
+    })
 }
 
 /// None for the levels the EC has no setting for: `Custom`, which it only

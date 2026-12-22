@@ -9,12 +9,14 @@ use async_io::Async;
 use frameguin_contract::{
     BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
     ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
-    PortPartner, PowerLedLevel, Temperature, ThermalFeature, Throttle, VENDOR,
+    PortPartner, PowerLedLevel, PowerOffCause, ResetReason, Temperature, ThermalFeature, Throttle,
+    VENDOR,
 };
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::charging_led::ChargingLed;
 use frameguin_hardware::device::chassis::Chassis;
+use frameguin_hardware::device::ec_log::EcLogDevice;
 use frameguin_hardware::device::ports::Ports;
 use frameguin_hardware::device::power_led::PowerLed;
 use frameguin_hardware::device::privacy_switches::PrivacySwitches;
@@ -27,8 +29,8 @@ use frameguin_hardware::part::Identity;
 use frameguin_hardware::restore::Restore;
 use frameguin_hardware::testing::{
     Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, Gauge, Haptic, Hub, LedEc, Leds, Memory,
-    ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Vents, battery_identity, block,
-    cap, display_identity, mirrors, product, touchpad_identity,
+    ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents, battery_identity,
+    block, cap, display_identity, mirrors, product, touchpad_identity,
 };
 use frameguin_wire::{FrameguinProxy, Proxies, from_bus_error, proxy};
 use futures_lite::future::{block_on, or};
@@ -100,6 +102,7 @@ impl Machine {
             privacy_switches: PrivacySwitches::new(Arc::new(Sliders::default())),
             thermal: Thermal::new(Arc::new(Vents::default())),
             usb: Usb::new(Arc::new(Hub::default())),
+            ec_log: EcLogDevice::new(Arc::new(Uptime::default())),
         }
     }
 }
@@ -299,6 +302,11 @@ fn every_getter_answers_through_its_proxy() {
             p.privacy_switches.get_switches().await.unwrap(),
             Sliders::default().switches
         );
+        let log = p.ec_log.get_log().await.unwrap();
+        assert_eq!(log.reset, Some(ResetReason::Hibernate));
+        assert_eq!(log.crashed, Some(false));
+        assert_eq!(log.power_offs[0].cause, PowerOffCause::Overheating);
+        assert_eq!(log.power_offs[0].at - log.started, 300);
         let layout = p.thermal.get_layout().await.unwrap();
         assert_eq!(layout.fans, [0]);
         assert_eq!(
@@ -687,5 +695,6 @@ fn a_device_detection_did_not_find_is_not_on_the_bus() {
         assert!(p.privacy_switches.get_switches().await.is_ok());
         assert!(p.thermal.get_state().await.is_ok());
         assert!(p.usb.get_attached().await.is_ok());
+        assert!(p.ec_log.get_log().await.is_ok());
     });
 }

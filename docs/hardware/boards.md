@@ -69,6 +69,7 @@ as the controls above.
 | [Fan duty](thermal.md#fan-duty) | Tested | -- | -- | -- | Expected | Expected | -- | -- | -- | -- |
 | [Thermal thresholds](thermal.md#thresholds) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected |
 | [Throttle status](thermal.md#throttle-status) | Tested | Expected | -- | Expected | Expected | Expected | -- | Expected | -- | Expected |
+| [EC restarts and forced power-offs](ec.md#forced-power-offs) | Tested | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected | Expected |
 
 - What limits the charge rate is read from the charger's own registers, and
   only the RAA489108's are decoded. A pack draining with a charger attached

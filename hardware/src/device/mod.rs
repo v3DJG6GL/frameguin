@@ -13,6 +13,7 @@ pub(crate) mod camera;
 pub mod charging_led;
 pub mod chassis;
 pub(crate) mod display;
+pub mod ec_log;
 pub(crate) mod fingerprint;
 pub(crate) mod mainboard;
 pub(crate) mod memory;
@@ -33,6 +34,7 @@ use frameguin_contract::Board;
 use crate::device::battery::Battery;
 use crate::device::charging_led::ChargingLed;
 use crate::device::chassis::Chassis;
+use crate::device::ec_log::EcLogDevice;
 use crate::device::ports::Ports;
 use crate::device::power_led::PowerLed;
 use crate::device::privacy_switches::PrivacySwitches;
@@ -61,6 +63,7 @@ pub struct Devices {
     pub privacy_switches: Option<PrivacySwitches>,
     pub thermal: Option<Thermal>,
     pub usb: Option<Usb>,
+    pub ec_log: Option<EcLogDevice>,
 }
 
 pub struct Detected {
@@ -124,6 +127,7 @@ pub fn detect() -> Detected {
             privacy_switches: ec.as_ref().and_then(PrivacySwitches::detect),
             thermal: ec.as_ref().and_then(Thermal::detect),
             usb: Usb::detect(&board),
+            ec_log: ec.as_ref().and_then(EcLogDevice::detect),
         },
         parts,
         restore: mirrors.restore(),

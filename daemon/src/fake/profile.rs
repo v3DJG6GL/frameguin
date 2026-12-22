@@ -8,6 +8,7 @@ use frameguin_contract::{Board, DeckState, PartKind, Platform, VENDOR};
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::charging_led::ChargingLed;
 use frameguin_hardware::device::chassis::Chassis;
+use frameguin_hardware::device::ec_log::EcLogDevice;
 use frameguin_hardware::device::ports::Ports;
 use frameguin_hardware::device::power_led::PowerLed;
 use frameguin_hardware::device::privacy_switches::PrivacySwitches;
@@ -20,8 +21,8 @@ use frameguin_hardware::mirror::Mirrors;
 use frameguin_hardware::part;
 use frameguin_hardware::testing::{
     Connectors, Cover, EC_BOOT, EcCharger, Gauge, HOST_BOOT, Haptic, Hub, LedEc, Leds, Memory,
-    Route, Screens, Sides, Sliders, Vents, battery_identity, ccg8s_module, display_identity, fans,
-    mirrors, product, reader, touchpad_identity, webcam,
+    Route, Screens, Sides, Sliders, Uptime, Vents, battery_identity, ccg8s_module,
+    display_identity, fans, mirrors, product, reader, touchpad_identity, webcam,
 };
 
 /// Which of a touch panel's two routes a board has: the pad's level reads
@@ -249,6 +250,7 @@ fn machine(shape: &Shape, refusing: bool) -> Detected {
             ..Vents::default()
         })),
         usb: Usb::new(Arc::new(Hub::default())),
+        ec_log: EcLogDevice::new(Arc::new(Uptime::default())),
     };
     Detected {
         board: Board::new(
@@ -294,6 +296,7 @@ fn other_vendor() -> Detected {
             privacy_switches: None,
             thermal: None,
             usb: None,
+            ec_log: None,
         },
         parts: Vec::new(),
         restore: holding().restore(),

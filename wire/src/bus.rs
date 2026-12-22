@@ -6,9 +6,10 @@ use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
     ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult,
-    ExtenderState, FanDuty, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
-    PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature, ThermalLayout,
-    ThermalState, Thresholds, Throttle, TouchpadControl, TouchscreenControl, UsbControl,
+    EcLog, EcLogControl, ExtenderState, FanDuty, PortSet, PortState, PortsControl, PowerLedControl,
+    PowerLedLevel, PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature,
+    ThermalLayout, ThermalState, Thresholds, Throttle, TouchpadControl, TouchscreenControl,
+    UsbControl,
 };
 
 use crate::{FrameguinProxy, Proxies, from_bus_error, proxy};
@@ -169,6 +170,12 @@ impl ChassisControl for Bus {
 impl PrivacySwitchesControl for Bus {
     async fn switches(&self) -> DeviceResult<PrivacyState> {
         call(self.devices.privacy_switches.get_switches()).await
+    }
+}
+
+impl EcLogControl for Bus {
+    async fn log(&self) -> DeviceResult<EcLog> {
+        call(self.devices.ec_log.get_log()).await
     }
 }
 

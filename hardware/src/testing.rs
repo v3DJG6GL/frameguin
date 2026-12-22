@@ -21,8 +21,9 @@ use frameguin_contract::{
 use crate::bay;
 use crate::drm::{Displays, Outputs};
 use crate::ec::{
-    self, Charger, ChassisEc, Pack, PdPorts, PowerLedEc, PrivacyEc, SideEnables, ThermalEc,
+    self, Charger, ChassisEc, EcLogEc, Pack, PdPorts, PowerLedEc, PrivacyEc, SideEnables, ThermalEc,
 };
+use crate::ec_log::RawUptime;
 use crate::led::LedClass;
 use crate::lifetime::{EcBoot, Holders};
 use crate::mirror::Mirrors;
@@ -871,6 +872,42 @@ impl PrivacyEc for Sliders {
             return Err(DeviceError::Failed("invalid command".into()));
         }
         Ok(self.switches)
+    }
+}
+
+/// An EC up ten minutes from hibernation that cut the power for heat five
+/// minutes ago.
+pub struct Uptime {
+    /// None for an EC refusing the crash read.
+    pub panic: Option<bool>,
+    /// Firmware without the uptime command.
+    pub refusing: bool,
+}
+
+impl Default for Uptime {
+    fn default() -> Self {
+        Self {
+            panic: Some(false),
+            refusing: false,
+        }
+    }
+}
+
+impl EcLogEc for Uptime {
+    fn uptime(&self) -> DeviceResult<RawUptime> {
+        if self.refusing {
+            return Err(DeviceError::Failed("invalid command".into()));
+        }
+        Ok(RawUptime {
+            uptime_ms: 600_000,
+            reset_flags: 0x48,
+            resets: [(0, 0), (0, 0), (0, 0), (0x8008, 300_000)],
+        })
+    }
+
+    fn panic_recorded(&self) -> DeviceResult<bool> {
+        self.panic
+            .ok_or_else(|| DeviceError::Failed("invalid command".into()))
     }
 }
 

@@ -6,11 +6,8 @@ use frameguin_model::control::battery::extender::{
 };
 
 use crate::battery::reading::percent_label;
+use crate::units::{SECONDS_PER_MINUTE, days_label, duration};
 use crate::words::{joined, span};
-
-const SECONDS_PER_MINUTE: u32 = 60;
-const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
 
 const NO_EFFECT: &str = "No effect";
 
@@ -121,26 +118,6 @@ pub fn next(state: ExtenderState, charger_connected: Option<bool>) -> Option<Wor
 
 fn window_label((lower, upper): (u8, u8)) -> String {
     span(lower, percent_label(upper))
-}
-
-/// To the minute under a day, and to the hour from a day on.
-fn duration(seconds: u32) -> String {
-    let days = seconds / SECONDS_PER_DAY;
-    let hours = seconds % SECONDS_PER_DAY / SECONDS_PER_HOUR;
-    let minutes = seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
-    match (days, hours, minutes) {
-        (0, 0, 0) => "under a minute".to_owned(),
-        (0, 0, _) => format!("{minutes} min"),
-        (0, _, _) => format!("{hours} h {minutes} min"),
-        _ => format!("{} {hours} h", days_label(days)),
-    }
-}
-
-fn days_label(days: impl Into<u32>) -> String {
-    match days.into() {
-        1 => "1 day".to_owned(),
-        days => format!("{days} days"),
-    }
 }
 
 #[cfg(test)]
