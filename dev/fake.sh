@@ -33,7 +33,14 @@ trap cleanup EXIT
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$dir/bus"
 
 # A session bus's policy lets any client own any name.
-dbus-daemon --session --nofork --address="$DBUS_SYSTEM_BUS_ADDRESS" &
+if command -v dbus-daemon >/dev/null; then
+    dbus-daemon --session --nofork --address="$DBUS_SYSTEM_BUS_ADDRESS" &
+else
+    # dbus-broker opens no socket of its own, and needs XDG_RUNTIME_DIR to
+    # reach the user's systemd.
+    systemd-socket-activate -E XDG_RUNTIME_DIR -l "$dir/bus" \
+        dbus-broker-launch --scope user &
+fi
 bus=$!
 started+=("$bus")
 until [ -S "$dir/bus" ]; do
