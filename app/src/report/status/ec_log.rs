@@ -16,7 +16,8 @@ use frameguin_contract as contract;
 use frameguin_model::control::ec_log::EcLog;
 use frameguin_modelview::date::spelled;
 use frameguin_modelview::ec_log::{
-    NO_POWER_OFFS, crash_label, power_off_label, power_off_note, reset_label, running_for,
+    NO_POWER_OFFS, UNAVAILABLE, crash_label, power_off_label, power_off_note, reset_label,
+    running_for,
 };
 use frameguin_wire::Bus;
 use gtk4::glib;
@@ -41,7 +42,10 @@ pub(super) fn add(
         glib::spawn_future_local(async move {
             match control.read().await {
                 Ok(log) => shown.show(&log),
-                Err(e) => writes.toast_error("Reading the embedded controller", e),
+                Err(e) => {
+                    shown.unread();
+                    writes.toast_error("Reading the embedded controller", e);
+                }
             }
         });
     });
@@ -88,9 +92,7 @@ impl Shown {
             self.power_offs.remove(&row);
         }
         let rows = if log.power_offs.is_empty() {
-            let none = adw::ActionRow::builder().title(NO_POWER_OFFS).build();
-            self.power_offs.add(&none);
-            vec![none]
+            vec![self.only_row(NO_POWER_OFFS)]
         } else {
             log.power_offs
                 .iter()
@@ -103,6 +105,23 @@ impl Shown {
                 .collect()
         };
         self.rows.replace(rows);
+    }
+
+    fn unread(&self) {
+        // What an earlier read showed still holds.
+        if !self.rows.borrow().is_empty() {
+            return;
+        }
+        for label in [&self.started, &self.reset, &self.crash] {
+            label.set_label(UNAVAILABLE);
+        }
+        self.rows.replace(vec![self.only_row(UNAVAILABLE)]);
+    }
+
+    fn only_row(&self, title: &str) -> adw::ActionRow {
+        let row = adw::ActionRow::builder().title(title).build();
+        self.power_offs.add(&row);
+        row
     }
 }
 
