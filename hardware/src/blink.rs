@@ -10,7 +10,7 @@ pub const PHASE: Duration = Duration::from_millis(250);
 
 /// The longest a run lasts: a prompt left open on a screen nobody is
 /// looking at should not keep the button flashing.
-pub const CAP: Duration = Duration::from_secs(60);
+pub const CAP: Duration = Duration::from_mins(1);
 
 /// What the reader service says, as the daemon hears it.
 #[derive(Clone, Debug, PartialEq, Eq)]
