@@ -26,7 +26,7 @@ const KEY_FAN_CONTROL: &str = "fan_control";
 /// a restore: long enough to cover the way down, short enough that a sleep
 /// called off does not leave the curve stopped. Counted on the monotonic
 /// clock, so time asleep does not run it down.
-const SLEEP_PAUSE: Duration = Duration::from_secs(60);
+const SLEEP_PAUSE: Duration = Duration::from_mins(1);
 
 /// `auto`, `fixed:40`, or `curve:40/0,60/40`; a value that fails its check
 /// is not one the store names.
