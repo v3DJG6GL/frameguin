@@ -21,6 +21,7 @@ Every heading in the file appears here.
 - [The two routes](#the-two-routes)
 - [The panel command](#the-panel-command)
 - [The display connector](#the-display-connector)
+- [Firmware support on earlier boards](#firmware-support-on-earlier-boards)
 - [The enable pad](#the-enable-pad)
 - [What else drives the pad](#what-else-drives-the-pad)
 - [Persistence](#persistence)
@@ -83,7 +84,8 @@ beside the video pairs:
   Chromebook Edition. Consequence: touch arrives over an I²C controller
   belonging to the processor, which is why the EC takes no part in it.
 - Those pins predate touch by several mainboard generations, so a touch
-  panel works in front of a board that shipped long before one was sold.
+  panel works in front of a board that shipped long before one was sold,
+  once its BIOS declares the panel to the OS.
   The panel's own connector is an ordinary 40-pin eDP pinout, backlight
   power on 36 through 39, so the eDP cable is a rewiring harness and is the
   part that carries the touch group across.
@@ -99,6 +101,57 @@ beside the video pairs:
   the net leaves the connector page for a sheet the partial schematics do
   not include, and it carries no pull-up or pull-down at the connector on
   any board, so its resting level cannot be read off the published pages.
+
+## Firmware support on earlier boards
+
+A BIOS release per board adds the Laptop 13 Pro's panel to the DSDT, as a
+`TPNL` device under the I²C controller the panel's lines reach. Bus numbers
+are the processor's own.
+
+| Laptop 13 board | BIOS | Parent | `GpioInt` pin | Setup default for the bus |
+|---|---|---|---|---|
+| 11th Gen Intel Core | 3.25 | `PC00.I2C0` | 19 | enabled, unchanged from 3.24 |
+| 12th Gen Intel Core | 3.20 | `PC00.I2C0` | 301 | enabled, unchanged from 3.19 |
+| 13th Gen Intel Core | 3.17 | `PC00.I2C0` | 301 | enabled, unchanged from 3.16 |
+| Intel Core Ultra Series 1 | 3.07 | `PC00.I2C3` | 133 | `I2C3 Controller`, Disabled in 3.06, Enabled in 3.07 |
+| AMD Ryzen 7040 Series | 3.20 | `I2CB` | 12 | `I3C/I2C 1 Enable`, Auto in 3.18, I2C Enabled in 3.20 |
+| AMD Ryzen AI 300 Series | 4.02 | `I2CA` | 12 | unchanged from 3.05 |
+
+What the device declares is the same on all six:
+
+| Field of `TPNL` | Value |
+|---|---|
+| `_HID` | `CSW1322`, the id the Laptop 13 Pro's own DSDT gives the panel |
+| `_CID` | `PNP0C50`, HID over I²C |
+| `_CRS` | address `0x41` at 400 kHz; a level, active-low `GpioInt` |
+| `_DSM` function 1 | HID descriptor register `1` |
+| `_STA` | `0x0F` where `TSST` is 1, otherwise 0 |
+
+- `TSST` is one bit at `FWNV` offset `0x502`, which the BIOS module
+  `OemGlobalNvsDxe` writes in every one of these releases. In the AMD Ryzen
+  7040 board's, the one disassembled, it is set where a read of the panel's
+  30-byte HID descriptor over I²C succeeds during boot, and cleared where
+  the read fails.
+- Consequence: before these releases the OS has no device to bind a driver
+  to, and after them a panel the BIOS failed to read is absent in the same
+  way. No `CSW1322` device under `/sys/bus/i2c/devices` means one of the two.
+- Consequence: where the bus default changed, a board updated from an
+  earlier BIOS can keep the stored old value, and loading the setup defaults
+  replaces it. This is inferred from the images: no board's stored values
+  were read.
+- Nothing found in these images or in the EC gates touch. The lid queries
+  `_Q01` and `_Q02`, which drive the pad on the Laptop 13 Pro, drive none
+  here; the EC branches
+  for these boards have no touch rail, pin or command; and `_CRS` declares
+  no `GpioIo`. A pad the BIOS sets once at boot is not ruled out, since the
+  Laptop 13 Pro's `_CRS` leaves its pad out too.
+
+### Observed
+
+| Setup | Reading |
+|---|---|
+| Laptop 13 (AMD Ryzen 7040 Series), BIOS 3.18, owner's report | no touch |
+| Same machine updated to BIOS 3.20 | still no touch, until the BIOS setup was reset to its defaults |
 
 ## The enable pad
 
@@ -199,6 +252,10 @@ wake.
 - Every persistence column for the Laptop 12, and whether its Ilitek keeps
   the setting across a suspend, which the mirror's `HostAwake` lifetime
   assumes it does not.
+- Whether a board without touch after the update holds the old bus default,
+  and the new one after the setup defaults are loaded: `AmdSetupPHX` bytes
+  392 and 393 on the AMD Ryzen 7040 board, `PchSetup` byte 5773 on Core
+  Ultra Series 1.
 - The pad's `PADCFG` constant, `0x001A1012`, decoded beyond its low byte.
 
 ## Sources
@@ -220,6 +277,11 @@ wake.
 - The machine's ACPI tables, `STSP`, `\_SB.SGOV`, `_Q01`, `_Q02` and the
   touch controller's `_CRS`, `\_SB.PEPD._DSM`, `TSST` and `TPNL._STA`, and
   Intel's `pinctrl-intel` driver's debugfs pin dump.
+- Framework's [BIOS images](https://resources.frame.work/downloads/laptop-13/)
+  for the six boards, each release in the table and the one before it, for
+  the DSDT, `OemGlobalNvsDxe` and the setup defaults; and
+  [Framework 13 Touchscreen - No touch input](https://community.frame.work/t/solved-framework-13-touchscreen-no-touch-input/83301),
+  on Framework's community forum, for the owner's report.
 - [Linux's ACPI s2idle support](https://github.com/torvalds/linux/blob/master/drivers/acpi/x86/s2idle.c)
   — `ACPI_LPS0_DSM_UUID`, `ACPI_LPS0_SCREEN_ON` and
   `acpi_s2idle_restore_early_lps0` for the screen-on notification.
