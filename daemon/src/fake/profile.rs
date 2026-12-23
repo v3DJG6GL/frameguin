@@ -239,16 +239,25 @@ fn machine(shape: &Shape, refusing: bool) -> Detected {
             ..Cover::default()
         })),
         privacy_switches: PrivacySwitches::new(Arc::new(Sliders::default())),
-        thermal: Thermal::new(Arc::new(Vents {
-            fans: fans(if shape.second_fan {
-                &[2400, 2600]
-            } else {
-                &[2400]
+        thermal: Thermal::new(
+            Arc::new(Vents {
+                fans: fans(if shape.second_fan {
+                    &[2400, 2600]
+                } else {
+                    &[2400]
+                }),
+                fan_duty: shape.fan_duty.then_some(45),
+                throttle: shape.throttle.then_some((0, 0)),
+                refusing_writes: Mutex::new(if refusing {
+                    (0..=u8::MAX).collect()
+                } else {
+                    Vec::new()
+                }),
+                ..Vents::default()
             }),
-            fan_duty: shape.fan_duty.then_some(45),
-            throttle: shape.throttle.then_some((0, 0)),
-            ..Vents::default()
-        })),
+            &mirrors,
+            shape.platform,
+        ),
         usb: Usb::new(Arc::new(Hub::default())),
         ec_log: EcLogDevice::new(Arc::new(Uptime::default())),
     };

@@ -12,6 +12,7 @@
 
 pub(crate) mod battery;
 mod charging_led;
+mod fan;
 mod fill;
 pub(crate) mod power_led;
 mod preferences;
@@ -57,6 +58,7 @@ pub(crate) struct Ui {
     battery: battery::Group,
     power_led: power_led::Group,
     charging_led: charging_led::Group,
+    fan: fan::Group,
     touchpad: touchpad::Group,
     touchscreen: touchscreen::Group,
     preferences: preferences::Group,
@@ -98,6 +100,7 @@ impl Ui {
             .gate(controls.battery.as_ref(), controls.ports.as_ref());
         self.power_led.gate(controls.power_led.as_ref());
         self.charging_led.gate(controls.charging_led.as_ref());
+        self.fan.gate(controls.thermal.as_ref());
         self.touchpad.gate(controls.touchpad.as_ref());
         self.touchscreen.gate(controls.touchscreen.as_ref());
         let mut shown = 0;
@@ -187,7 +190,9 @@ impl Ui {
         match group {
             TabGroup::Battery => self.battery.has_fed_rows(),
             TabGroup::ChargingLed => self.charging_led.has_fed_rows(),
-            TabGroup::PowerLed | TabGroup::Touchpad | TabGroup::Touchscreen => false,
+            TabGroup::Fan | TabGroup::PowerLed | TabGroup::Touchpad | TabGroup::Touchscreen => {
+                false
+            }
         }
     }
 
@@ -206,6 +211,11 @@ impl Ui {
             TabGroup::ChargingLed => {
                 if let Some(charging_led) = &controls.charging_led {
                     self.charging_led.load(self, charging_led).await;
+                }
+            }
+            TabGroup::Fan => {
+                if let Some(thermal) = &controls.thermal {
+                    self.fan.load(self, thermal).await;
                 }
             }
             TabGroup::Touchpad => {
@@ -258,6 +268,9 @@ impl Ui {
         }
         if let Some(charging_led) = &controls.charging_led {
             self.charging_led.connect(self, charging_led);
+        }
+        if let Some(thermal) = &controls.thermal {
+            self.fan.connect(self, thermal);
         }
         if let Some(touchpad) = &controls.touchpad {
             self.touchpad.connect(self, touchpad);
@@ -325,6 +338,7 @@ pub(super) enum TabKind {
 #[derive(Clone, Copy)]
 enum TabGroup {
     Battery,
+    Fan,
     PowerLed,
     ChargingLed,
     Touchpad,
@@ -339,7 +353,7 @@ impl TabKind {
     /// loading it read.
     const fn members(self) -> &'static [TabGroup] {
         match self {
-            Self::Power => &[TabGroup::Battery],
+            Self::Power => &[TabGroup::Battery, TabGroup::Fan],
             Self::Input => &[TabGroup::Touchpad, TabGroup::Touchscreen],
             Self::Lights => &[TabGroup::PowerLed, TabGroup::ChargingLed],
         }
@@ -417,11 +431,13 @@ pub(crate) fn build_window(
     let touchscreen = touchscreen::Group::build();
     let power_led = power_led::Group::build();
     let charging_led = charging_led::Group::build();
+    let fan = fan::Group::build();
     let stack = adw::ViewStack::new();
     let widgets_for = |group| match group {
         TabGroup::Battery => vec![battery.state.clone(), battery.limits.clone()],
         TabGroup::PowerLed => vec![power_led.widget.clone()],
         TabGroup::ChargingLed => vec![charging_led.widget.clone()],
+        TabGroup::Fan => vec![fan.widget.clone()],
         TabGroup::Touchpad => vec![touchpad.widget.clone()],
         TabGroup::Touchscreen => vec![touchscreen.widget.clone()],
     };
@@ -486,6 +502,7 @@ pub(crate) fn build_window(
         battery,
         power_led,
         charging_led,
+        fan,
         touchpad,
         touchscreen,
         preferences,

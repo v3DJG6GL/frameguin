@@ -3,7 +3,7 @@
 //! address — and the prefix is Framework's own naming across every board's
 //! devicetree. How high a sensor can read is here too.
 
-use frameguin_contract::Platform;
+use frameguin_contract::{BATTERY_SENSOR_PREFIX, Platform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SensorKind {
@@ -35,7 +35,7 @@ const PREFIXES: &[(&str, SensorKind)] = &[
     ("local_", SensorKind::Mainboard),
     ("ddr_", SensorKind::Memory),
     ("memory_", SensorKind::Memory),
-    ("battery", SensorKind::Battery),
+    (BATTERY_SENSOR_PREFIX, SensorKind::Battery),
     ("charger", SensorKind::Charger),
     ("gpu_vr", SensorKind::GraphicsPower),
     ("gpu", SensorKind::Graphics),

@@ -1,9 +1,9 @@
 //! What every implementation of a control and every caller of one agree on,
 //! declared once: the control traits, the values they carry with the
 //! encoding those values cross the bus in, the one error they raise, and the
-//! strings both binaries must spell alike — [`VENDOR`] — along with
-//! [`Series`], which is derived from one rather than carried. One flat
-//! namespace, whichever file an item sits in.
+//! strings both binaries must spell alike — [`VENDOR`],
+//! [`BATTERY_SENSOR_PREFIX`] — along with [`Series`], which is derived from
+//! one rather than carried. One flat namespace, whichever file an item sits in.
 
 #![allow(
     async_fn_in_trait,

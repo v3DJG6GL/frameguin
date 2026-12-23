@@ -19,6 +19,11 @@ use zvariant::{Type, Value};
 /// The DMI `sys_vendor` of the hardware this is for.
 pub const VENDOR: &str = "Framework";
 
+/// How the EC's name for the battery's temperature sensor begins, whatever its
+/// case. Both ends match it: a sensor shown as the battery's is one whose fan
+/// start must not move.
+pub const BATTERY_SENSOR_PREFIX: &str = "battery";
+
 /// What the EC clamps every requested charge current against. A limit is
 /// never zero, which would stop charging altogether.
 #[derive(Serialize, Deserialize, Type, Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,6 +61,11 @@ impl From<ChargeCurrentLimit> for Option<NonZeroU32> {
 /// floor. Spelled here because both ends must agree on it and neither can
 /// see the other's copy.
 pub const MIN_CHARGE_LIMIT: u8 = 20;
+
+/// The furthest `SetFanShift` moves the fan's start each way, in degrees over
+/// the factory temperatures.
+pub const MIN_FAN_SHIFT: i16 = -10;
+pub const MAX_FAN_SHIFT: i16 = 5;
 
 /// The highest charge limit `SetChargeLimit` accepts, and the one the EC
 /// treats as no ceiling. Spelled here because both ends must agree on it.
@@ -573,6 +583,8 @@ pub enum ThermalFeature {
     FanDuty,
     /// Whether the EC is throttling the processor, and on whose account.
     Throttle,
+    /// Moving the temperatures the fan starts at.
+    FanStart,
 }
 
 /// What the EC throttles the processor on account of.

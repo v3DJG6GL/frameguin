@@ -20,6 +20,11 @@ impl Mirrors {
         Self { store, holders }
     }
 
+    /// For a record that is neither a mirror nor a wanted value.
+    pub(crate) fn store(&self) -> Arc<dyn Store> {
+        self.store.clone()
+    }
+
     pub fn restore(&self) -> Restore {
         Restore::new(self.store.clone())
     }

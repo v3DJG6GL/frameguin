@@ -163,6 +163,8 @@ pub trait Thermal {
     async fn get_thresholds(&self) -> zbus::Result<Vec<Thresholds>>;
     async fn get_fan_duties(&self) -> zbus::Result<Vec<FanDuty>>;
     async fn get_throttle(&self) -> zbus::Result<Throttle>;
+    async fn get_fan_shift(&self) -> zbus::Result<Option<i16>>;
+    async fn set_fan_shift(&self, degrees: i16) -> zbus::Result<()>;
 }
 
 /// Absent from the bus on a machine that is not a Framework one, or whose USB

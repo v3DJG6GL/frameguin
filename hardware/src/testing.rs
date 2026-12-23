@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -116,19 +117,37 @@ pub fn battery_identity() -> Identity {
 
 /// A store that never touches disk.
 #[derive(Default)]
-pub struct Memory(Mutex<BTreeMap<String, String>>);
+pub struct Memory {
+    entries: Mutex<BTreeMap<String, String>>,
+    refusing_saves: AtomicBool,
+}
+
+impl Memory {
+    /// A disk that takes no more writes.
+    pub fn refuse_saves(&self) {
+        self.refusing_saves.store(true, Ordering::Relaxed);
+    }
+}
 
 impl Store for Memory {
     fn get(&self, key: &str) -> Option<String> {
-        self.0.lock().unwrap().get(key).cloned()
+        self.entries.lock().unwrap().get(key).cloned()
     }
 
     fn set(&self, key: &str, value: Option<String>) {
-        state::apply(&mut self.0.lock().unwrap(), key, value);
+        state::apply(&mut self.entries.lock().unwrap(), key, value);
+    }
+
+    fn save(&self, key: &str, value: String) -> DeviceResult<()> {
+        if self.refusing_saves.load(Ordering::Relaxed) {
+            return Err(DeviceError::Failed("the disk is full".into()));
+        }
+        self.set(key, Some(value));
+        Ok(())
     }
 
     fn drop_prefix(&self, prefix: &str) {
-        state::drop_prefix(&mut self.0.lock().unwrap(), prefix);
+        state::drop_prefix(&mut self.entries.lock().unwrap(), prefix);
     }
 }
 
@@ -1107,6 +1126,16 @@ pub struct Vents {
     pub fan_duty: Option<u8>,
     /// None for firmware without the throttle read.
     pub throttle: Option<(u8, u8)>,
+    /// A sensor not named here is `sensor` and its index.
+    pub names: BTreeMap<u8, String>,
+    /// The fan ranges the EC holds, over the one in `thresholds`.
+    pub ramps: Mutex<BTreeMap<u8, (u32, u32)>>,
+    /// None for an EC that does not answer for its build.
+    pub build: Mutex<Option<String>>,
+    /// Firmware with the threshold write.
+    pub settable: bool,
+    /// The sensors whose write the EC refuses.
+    pub refusing_writes: Mutex<Vec<u8>>,
     /// How many threshold, fan duty and throttle reads fail before the EC
     /// answers them.
     pub failing_first: Mutex<u8>,
@@ -1134,6 +1163,11 @@ impl Default for Vents {
             }),
             fan_duty: Some(45),
             throttle: Some((0, 0)),
+            names: BTreeMap::new(),
+            ramps: Mutex::default(),
+            build: Mutex::new(Some("sakura-3.0.4-34ebc93 2026-05-26 04:34:57 a@b".into())),
+            settable: true,
+            refusing_writes: Mutex::default(),
             failing_first: Mutex::new(0),
         }
     }
@@ -1148,13 +1182,50 @@ impl ThermalEc for Vents {
     }
 
     fn sensor_name(&self, index: u8) -> DeviceResult<String> {
-        Ok(format!("sensor{index}"))
+        Ok(self
+            .names
+            .get(&index)
+            .cloned()
+            .unwrap_or_else(|| format!("sensor{index}")))
     }
 
-    fn thresholds(&self, _index: u8) -> DeviceResult<RawThresholds> {
-        self.thresholds
+    fn thresholds(&self, index: u8) -> DeviceResult<RawThresholds> {
+        let raw = self
+            .thresholds
             .filter(|_| !self.fails_this_read())
-            .ok_or_else(|| DeviceError::Failed("invalid command".into()))
+            .ok_or_else(|| DeviceError::Failed("invalid command".into()))?;
+        let (fan_off, fan_max) = self
+            .ramps
+            .lock()
+            .unwrap()
+            .get(&index)
+            .copied()
+            .unwrap_or((raw.fan_off, raw.fan_max));
+        Ok(RawThresholds {
+            fan_off,
+            fan_max,
+            ..raw
+        })
+    }
+
+    fn sets_thresholds(&self) -> bool {
+        self.settable
+    }
+
+    fn build(&self) -> DeviceResult<String> {
+        self.build
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| DeviceError::Failed("no answer".into()))
+    }
+
+    fn set_fan_ramp(&self, index: u8, start: u32, full: u32) -> DeviceResult<()> {
+        if self.refusing_writes.lock().unwrap().contains(&index) {
+            return Err(DeviceError::Failed("the EC refused".into()));
+        }
+        self.ramps.lock().unwrap().insert(index, (start, full));
+        Ok(())
     }
 
     fn fan_duty(&self, _index: u8) -> DeviceResult<u8> {

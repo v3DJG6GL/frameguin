@@ -125,7 +125,9 @@ pub fn detect() -> Detected {
             ports: ec.as_ref().and_then(|ec| Ports::detect(ec, &board)),
             chassis: ec.as_ref().and_then(Chassis::detect),
             privacy_switches: ec.as_ref().and_then(PrivacySwitches::detect),
-            thermal: ec.as_ref().and_then(Thermal::detect),
+            thermal: ec
+                .as_ref()
+                .and_then(|ec| Thermal::detect(ec, &mirrors, &board)),
             usb: Usb::detect(&board),
             ec_log: ec.as_ref().and_then(EcLogDevice::detect),
         },

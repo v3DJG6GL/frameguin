@@ -118,15 +118,15 @@ switches sit on the ports' page in Readings, and they put one row in the
 Charging State group, that being the question it answers: what is coming
 in, beside what the pack is doing about it — which is why that group is
 named for the subject rather than for the battery whose control it otherwise
-holds. The chassis,
-the privacy switches, the temperature sensors and fans, and the EC's log
-put nothing in the main window at all; their columns end at the Readings
-window. The EC's log is not in the reading either: an EC restart takes the
-host down, so it is fixed for the app's run and its page reads it when
-shown. The USB
-devices end at the Readings window too, and are placed under their port by
-`model::port` rather than by the daemon, which knows the board's name but
-not where its sockets are. The battery extender is a feature of the
+holds. The chassis, the privacy switches and the EC's log put nothing in the
+main window at all; their columns end at the Readings window. The
+temperature sensors and fans are read there too, and put one group in the
+main window, for where the fan starts. The EC's log is not in the reading
+either: an EC restart takes the host down, so it is fixed for the app's run
+and its page reads it when shown. The USB devices end at the Readings window
+too, and are placed under their port by `model::port` rather than by the
+daemon, which knows the board's name but not where its sockets are.
+The battery extender is a feature of the
 battery's column rather than a column of its own, and still takes a Readings
 page beside the pack's: a page is drawn for what a reader looks for, not
 for the column behind it. By the same measure the input deck, a feature of

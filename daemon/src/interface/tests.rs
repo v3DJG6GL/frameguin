@@ -46,6 +46,7 @@ struct Machine {
     charger: Arc<EcCharger>,
     led: Arc<LedEc>,
     haptic: Arc<Haptic>,
+    vents: Arc<Vents>,
 }
 
 impl Machine {
@@ -55,6 +56,7 @@ impl Machine {
             charger: Arc::new(EcCharger::default()),
             led: Arc::new(LedEc::default()),
             haptic: Arc::new(Haptic::default()),
+            vents: Arc::new(Vents::default()),
         }
     }
 
@@ -100,7 +102,7 @@ impl Machine {
             ),
             chassis: Chassis::new(Arc::new(Cover::default())),
             privacy_switches: PrivacySwitches::new(Arc::new(Sliders::default())),
-            thermal: Thermal::new(Arc::new(Vents::default())),
+            thermal: Thermal::new(self.vents.clone(), mirrors, Platform::Laptop13ProUltra3),
             usb: Usb::new(Arc::new(Hub::default())),
             ec_log: EcLogDevice::new(Arc::new(Uptime::default())),
         }
@@ -314,7 +316,8 @@ fn every_getter_answers_through_its_proxy() {
             [
                 ThermalFeature::Thresholds,
                 ThermalFeature::FanDuty,
-                ThermalFeature::Throttle
+                ThermalFeature::Throttle,
+                ThermalFeature::FanStart
             ]
         );
         let state = p.thermal.get_state().await.unwrap();
@@ -423,6 +426,8 @@ fn a_refused_write_leaves_the_device_untouched() {
         assert!(denied(p.chassis.set_deck_mode(DeckMode::ForceOff).await));
         assert!(denied(p.chassis.reset_deck().await));
         assert_eq!(p.chassis.get_deck_state().await.unwrap(), DeckState::On);
+        assert!(denied(p.thermal.set_fan_shift(5).await));
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(0));
     });
 }
 
@@ -445,6 +450,8 @@ fn a_bad_argument_and_a_write_in_place_are_refused_where_polkit_refuses() {
         assert!(denied(p.ports.set_enabled(9, false).await));
         assert!(denied(p.ports.set_enabled(0, true).await));
         assert!(denied(p.chassis.set_deck_mode(DeckMode::Automatic).await));
+        assert!(denied(p.thermal.set_fan_shift(6).await));
+        assert!(denied(p.thermal.set_fan_shift(0).await));
     });
 }
 
@@ -460,6 +467,7 @@ fn a_bad_argument_is_refused_once_authorized() {
         assert!(invalid(p.power_led.set_level(PowerLedLevel::Custom).await));
         assert!(invalid(p.touchpad.set_haptic_intensity(33).await));
         assert!(invalid(p.ports.set_enabled(9, false).await));
+        assert!(invalid(p.thermal.set_fan_shift(6).await));
     });
 }
 
@@ -566,6 +574,44 @@ fn what_was_set_is_written_back_on_request_after_a_boot() {
     assert_eq!(*machine.charger.limit.lock().unwrap(), 80);
     assert_eq!(*machine.charger.written.lock().unwrap(), [cap(1_500)]);
     assert_eq!(machine.led.level.lock().unwrap().1, PowerLedLevel::Low);
+}
+
+#[test]
+fn a_fan_shift_crosses_the_bus() {
+    serve(true).run(|p| async move {
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(0));
+        p.thermal.set_fan_shift(-5).await.unwrap();
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(-5));
+        let thresholds = p.thermal.get_thresholds().await.unwrap();
+        assert!(thresholds.iter().all(|t| t.fan_off == Some(308)));
+    });
+}
+
+#[test]
+fn a_start_no_shift_gives_crosses_as_none() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        p.thermal.set_fan_shift(5).await.unwrap();
+    });
+    machine.vents.ramps.lock().unwrap().insert(0, (300, 348));
+    machine.serve(true).run(|p| async move {
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), None);
+    });
+}
+
+#[test]
+fn a_fan_shift_is_written_back_on_request() {
+    let machine = Machine::new();
+    machine.serve(true).run(|p| async move {
+        p.thermal.set_fan_shift(5).await.unwrap();
+        root(&p).await.set_restore(true).await.unwrap();
+    });
+    machine.vents.ramps.lock().unwrap().clear();
+    machine.serve(true).run(|p| async move {
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(0));
+        root(&p).await.restore().await.unwrap();
+        assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(5));
+    });
 }
 
 #[test]

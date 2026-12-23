@@ -30,8 +30,10 @@
 //! `DisplayPort` card's firmware report means, `charger` what the charger
 //! chip's registers say limits the charge rate, `platform` which board the
 //! DMI strings name, `extender` what the battery extender command carries,
+//! `fan_start` where the EC's fan curve starts and how far it was moved,
 //! `edid` what a panel's own block says it is, `state` the store for what
-//! cannot be read back and what was asked for, `lifetime` what holds a
+//! cannot be read back, what was asked for and factory values a write
+//! replaces, `lifetime` what holds a
 //! mirrored value and how to tell it still does, [`mirror`] the mirror a
 //! device reads and writes such a value through, [`restore`] what a control
 //! was asked to be and the switch that has it written back after firmware
@@ -63,6 +65,7 @@ pub(crate) mod ec_log;
 pub(crate) mod edid;
 pub(crate) mod esrt;
 pub(crate) mod extender;
+pub(crate) mod fan_start;
 pub(crate) mod gpio;
 pub(crate) mod led;
 pub(crate) mod lifetime;

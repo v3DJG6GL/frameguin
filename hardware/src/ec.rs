@@ -116,7 +116,8 @@ pub trait EcLogEc: Send + Sync {
 }
 
 /// What the thermal device needs of the EC: the memmap's thermal bytes, a
-/// sensor's name, its thresholds, a fan's duty, and the throttle status.
+/// sensor's name, its thresholds and the write of its fan range, a fan's duty,
+/// the throttle status, and the firmware's build.
 pub trait ThermalEc: Send + Sync {
     /// The memmap's sensor bytes in the EC's sensor order — the second range
     /// appended where the memmap's thermal version carries it — and its fan
@@ -128,6 +129,13 @@ pub trait ThermalEc: Send + Sync {
     fn fan_duty(&self, index: u8) -> DeviceResult<u8>;
     /// The soft byte, then the hard one, of `EC_CMD_GET_AP_THROTTLE_STATUS`.
     fn throttle(&self) -> DeviceResult<(u8, u8)>;
+    fn sets_thresholds(&self) -> bool;
+    /// The whole build string: its time and builder tell apart two builds of
+    /// one version.
+    fn build(&self) -> DeviceResult<String>;
+    /// Writes one sensor's `temp_fan_off` and `temp_fan_max`, in kelvin, and
+    /// the rest of its thresholds back as read.
+    fn set_fan_ramp(&self, index: u8, start: u32, full: u32) -> DeviceResult<()>;
 }
 
 /// The enables of the two indicators behind the charging LED's one id, left
@@ -571,6 +579,24 @@ impl ThermalEc for Ec {
     fn throttle(&self) -> DeviceResult<(u8, u8)> {
         let status = self.ec().get_ap_throttle_status().map_err(device_error)?;
         Ok((status.soft_ap_throttle, status.hard_ap_throttle))
+    }
+
+    fn sets_thresholds(&self) -> bool {
+        self.offers(EcCommands::ThermalSetThreshold, 1)
+    }
+
+    fn build(&self) -> DeviceResult<String> {
+        self.version().map_err(device_error)
+    }
+
+    fn set_fan_ramp(&self, index: u8, start: u32, full: u32) -> DeviceResult<()> {
+        let ec = self.ec();
+        let sensor = u32::from(index);
+        let mut config = ec.get_thermal_threshold(sensor).map_err(device_error)?;
+        config.temp_fan_off = start;
+        config.temp_fan_max = full;
+        ec.set_thermal_threshold(sensor, config)
+            .map_err(device_error)
     }
 }
 

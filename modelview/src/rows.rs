@@ -34,6 +34,11 @@ pub fn names<T>(rows: &[(&str, T)]) -> Vec<String> {
     rows.iter().map(|(name, _)| (*name).to_string()).collect()
 }
 
+pub(crate) fn with_custom_row(mut labels: Vec<String>) -> Vec<String> {
+    labels.push("Custom".to_string());
+    labels
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Custom, row_for};

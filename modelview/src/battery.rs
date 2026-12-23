@@ -14,7 +14,7 @@ use frameguin_model::control::battery::{
     CUSTOM_CHARGE_STEP_MA, ChargeSpeeds, NO_CHARGE_LIMIT, custom_charge_ma,
 };
 
-use crate::rows::{Custom, names, row_for};
+use crate::rows::{Custom, names, row_for, with_custom_row};
 use crate::units::{Kind, amps};
 
 const CHARGE_PRESETS: [u8; 4] = [NO_CHARGE_LIMIT, 80, 70, 60];
@@ -182,11 +182,6 @@ impl ChargeSpeedRows {
 #[must_use]
 pub fn charge_speed_label(milliamps: u32) -> String {
     amps(milliamps, Kind::Dynamic)
-}
-
-fn with_custom_row(mut labels: Vec<String>) -> Vec<String> {
-    labels.push("Custom".to_string());
-    labels
 }
 
 #[cfg(test)]

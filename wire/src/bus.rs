@@ -203,6 +203,14 @@ impl ThermalControl for Bus {
     async fn throttle(&self) -> DeviceResult<Throttle> {
         call(self.devices.thermal.get_throttle()).await
     }
+
+    async fn fan_shift(&self) -> DeviceResult<Option<i16>> {
+        call(self.devices.thermal.get_fan_shift()).await
+    }
+
+    async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()> {
+        call(self.devices.thermal.set_fan_shift(degrees)).await
+    }
 }
 
 impl UsbControl for Bus {

@@ -27,6 +27,7 @@ use frameguin_contract::DeviceResult;
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::power_led::PowerLed;
+use frameguin_hardware::device::thermal::Thermal;
 use frameguin_hardware::device::touchpad::Touchpad;
 use frameguin_hardware::device::touchscreen::Touchscreen;
 use frameguin_hardware::restore::Restorable;
@@ -104,7 +105,8 @@ pub(crate) async fn each_restorable(server: &ObjectServer, op: Op) -> DeviceResu
     let battery = one_restorable::<Battery>(server, op).await;
     let power_led = one_restorable::<PowerLed>(server, op).await;
     let touchscreen = one_restorable::<Touchscreen>(server, op).await;
-    battery.and(power_led).and(touchscreen)
+    let thermal = one_restorable::<Thermal>(server, op).await;
+    battery.and(power_led).and(touchscreen).and(thermal)
 }
 
 /// A touchpad holding no mirror is left alone, and nothing is logged for it.

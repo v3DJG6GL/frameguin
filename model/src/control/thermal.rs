@@ -1,4 +1,5 @@
-//! The EC's temperature sensors and fans: their reads.
+//! The EC's temperature sensors and fans: their reads, and where
+//! the fan starts.
 
 use std::rc::Rc;
 
@@ -52,6 +53,14 @@ impl<C: ThermalControl> Thermal<C> {
     pub async fn throttle(&self) -> Result<Throttle> {
         self.control.throttle().await
     }
+
+    pub async fn fan_shift(&self) -> Result<Option<i16>> {
+        self.control.fan_shift().await
+    }
+
+    pub async fn set_fan_shift(&self, degrees: i16) -> Result<()> {
+        self.control.set_fan_shift(degrees).await
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +76,13 @@ mod tests {
         assert!(thermal.has(ThermalFeature::Thresholds));
         assert_eq!(thermal.layout().fans, [0]);
         assert_eq!(ready(thermal.read()).unwrap().fans[0].rpm, 2400);
+    }
+
+    #[test]
+    fn a_shift_set_is_the_one_read_back() {
+        let thermal = ready(Thermal::detect(&Machine::new())).unwrap().unwrap();
+        ready(thermal.set_fan_shift(-5)).unwrap();
+        assert_eq!(ready(thermal.fan_shift()), Ok(Some(-5)));
     }
 
     #[test]

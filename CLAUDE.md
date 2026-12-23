@@ -284,6 +284,8 @@ it and the non-obvious constraints.
   an EC and `ec.rs` stays every EC call and nothing else —
   `thermal.rs` what the memmap's thermal bytes and the threshold and fan
   duty commands mean, apart from `ec.rs` for the same reason —
+  `fan_start.rs` which sensors' fan starts move, how far, and which shift
+  the EC holds, apart from the device for the same reason —
   `ec_log.rs` what the uptime command says of the EC's restarts and the
   power-offs it forced, apart from `ec.rs` for the same reason —
   `pd_controller.rs` what a PD controller reads of a port's state, cable,
@@ -335,8 +337,8 @@ it and the non-obvious constraints.
   around it. The `Sink` it reports into decides the report's form: a toast
   where the window is on screen, otherwise a desktop notification for a
   refusal; a window closed to the tray is left alone and reloads its rows
-  when next shown. Controls the tray cannot set (the touchpad, the USB-C ports, the input
-  deck) write inline
+  when next shown. Controls the tray cannot set (the touchpad, the fan, the USB-C ports, the
+  input deck) write inline
   in their handler — one caller needs no shared function, and giving it one
   would be ceremony. Either way a handler answers `window/widgets.rs`, or
   `synced.rs` for a widget a report window writes from too, with its write
@@ -364,7 +366,9 @@ it and the non-obvious constraints.
   same kind — so each re-reads after every write rather than capturing
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
-  works. Everything else here would have to capture a value before the
+  works. The fan re-reads as well: a write that fails midway leaves some
+  sensors moved and others not, which is neither the prior value nor the
+  one asked for. Everything else here would have to capture a value before the
   write or re-read after it, for a stale row that outlives nothing worse
   than the next reload.
 - Turning off what the user may miss — an LED, a USB-C port or the input
@@ -398,7 +402,8 @@ it and the non-obvious constraints.
   each one has: the battery's `set_charge_limit` asks the EC, its
   `set_charge_current_limit` its mirror, and only for a cap, since the
   mirror holds nothing for a cap written without evidence as much as for
-  no cap at all — a lift is always written; the charging LED's `set_enabled`
+  no cap at all — a lift is always written; the thermal device's
+  `set_fan_shift` the EC's thresholds; the charging LED's `set_enabled`
   the kernel's hold, the ports' `set_enabled` the controller's mask, the
   touchscreen's `set_enabled` the pad — and on the route with no pad,
   nothing: it skips no write at all. A
@@ -421,6 +426,15 @@ it and the non-obvious constraints.
   trades a control the user asked for against a label that is approximate
   anyway. The writes this applies to are state assertions rather than
   gestures, so re-asserting one already in force costs nothing either.
+- **A factory value no command restores is saved before it is overwritten,
+  and the write is refused where it cannot be.** It is the one record that
+  does gate a write, through `Store::save`: the fan's factory start is
+  readable only until the first shift, and a write that lost it would leave
+  no way back short of an EC restart. It is kept for the EC build it was read
+  from rather than under a `Lifetime`: an EC boot is told by clocks, which
+  can be wrong either way, and a moved start taken for the factory's would
+  overwrite the real one. The shift itself is never stored as a fact —
+  `fan_start` derives it from that record and what the EC holds.
 - D-Bus types name the value, not either end's convenience: a percentage is
   `y` (`u8`), never GTK's f64. The daemon validates every argument because
   any client can call it — an app-side clamp is UI convenience, not the check.
@@ -472,7 +486,11 @@ denies what the EC would have honored — and what a device offers is
 settled once per daemon lifetime, so one transient read would deny it for the
 whole run. So no method consults what was offered. A setter validates against
 the thing itself, as `PowerLed::set_level` looks up the LED node, and a
-getter just asks the EC.
+getter just asks the EC. The one exception is the thermal device's
+`remember`: the restore switch calls it on every board with a sensor or a
+fan, so without the check a failed threshold read would fail the switch, and
+a board whose fan logic is its own would have a shift recorded that a later
+restore could write.
 
 ## What the hardware forces on the code
 

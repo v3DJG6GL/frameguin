@@ -7,6 +7,7 @@ use frameguin_hardware::device::thermal::Thermal;
 use frameguin_wire::fdo_error;
 use zbus::fdo;
 use zbus::interface;
+use zbus::message::Header;
 
 use crate::served::Served;
 
@@ -35,5 +36,21 @@ impl Served<Thermal> {
 
     async fn get_throttle(&self) -> fdo::Result<Throttle> {
         self.device().throttle().await.map_err(fdo_error)
+    }
+
+    async fn get_fan_shift(&self) -> fdo::Result<Option<i16>> {
+        self.device().fan_shift().await.map_err(fdo_error)
+    }
+
+    async fn set_fan_shift(
+        &self,
+        degrees: i16,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.authorized(&header)
+            .await?
+            .set_fan_shift(degrees)
+            .await
+            .map_err(fdo_error)
     }
 }

@@ -1,4 +1,5 @@
-//! The store for what cannot be read back, and for what was asked for.
+//! The store for what cannot be read back, for what was asked for, and for
+//! factory values a write replaces.
 //!
 //! The haptic touchpad ACKs `GET_FEATURE` with zeros, the charge current
 //! limit has no readback in any command version, and the touch panel's own
@@ -12,16 +13,23 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+use frameguin_contract::{DeviceError, DeviceResult};
 
 const STATE_FILE: &str = "/var/lib/frameguin/state";
 
-/// Where a device keeps what it cannot read back and what it was asked for.
+/// Where a device keeps what it cannot read back, what it was asked for and
+/// the factory values it overwrites.
 /// A `None` value removes the key, for a mirror whose presence is the whole
 /// of its claim.
 pub(crate) trait Store: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;
     fn set(&self, key: &str, value: Option<String>);
+    /// For what must be kept before the hardware is written: an error where
+    /// it could not be, with what was held left as it was.
+    fn save(&self, key: &str, value: String) -> DeviceResult<()>;
     /// The wanted values are dropped as a set, so a device absent this run
     /// loses its record with the rest.
     fn drop_prefix(&self, prefix: &str);
@@ -52,10 +60,11 @@ macro_rules! stored_by_parsing {
     )*};
 }
 
-stored_by_parsing!(NonZeroU32, bool, u8);
+stored_by_parsing!(NonZeroU32, bool, u8, i16);
 
 /// The state file, held whole and written whole on every change.
 pub(crate) struct StateFile {
+    path: PathBuf,
     entries: Mutex<BTreeMap<String, String>>,
 }
 
@@ -65,8 +74,13 @@ impl StateFile {
     /// touchpad was already changed by other means is a misreport nothing
     /// can avoid, the hardware being unreadable.
     pub(crate) fn load() -> Self {
-        let entries = std::fs::read_to_string(STATE_FILE).map_or_default(|content| parse(&content));
+        Self::at(PathBuf::from(STATE_FILE))
+    }
+
+    fn at(path: PathBuf) -> Self {
+        let entries = std::fs::read_to_string(&path).map_or_default(|content| parse(&content));
         Self {
+            path,
             entries: Mutex::new(entries),
         }
     }
@@ -125,6 +139,17 @@ impl Store for StateFile {
         self.change(|entries| apply(entries, key, value));
     }
 
+    fn save(&self, key: &str, value: String) -> DeviceResult<()> {
+        let mut held = self.entries.lock().unwrap();
+        let mut next = held.clone();
+        apply(&mut next, key, Some(value));
+        persist(&self.path, &render(&next))
+            .and_then(|()| sync_rename(&self.path))
+            .map_err(|e| DeviceError::Failed(format!("the state could not be saved: {e}")))?;
+        *held = next;
+        Ok(())
+    }
+
     fn drop_prefix(&self, prefix: &str) {
         self.change(|entries| drop_prefix(entries, prefix));
     }
@@ -136,7 +161,7 @@ impl StateFile {
         if !change(&mut entries) {
             return;
         }
-        if let Err(e) = persist(&render(&entries)) {
+        if let Err(e) = persist(&self.path, &render(&entries)) {
             eprintln!("failed to persist state: {e}");
         }
     }
@@ -144,18 +169,45 @@ impl StateFile {
 
 // The directory is provisioned by StateDirectory= in the systemd unit. A
 // power loss mid-write leaves the previous file whole.
-fn persist(content: &str) -> std::io::Result<()> {
+fn persist(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let staged = format!("{STATE_FILE}.new");
+    let staged = path.with_extension("new");
     let mut file = std::fs::File::create(&staged)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
-    std::fs::rename(staged, STATE_FILE)
+    std::fs::rename(staged, path)
+}
+
+/// Without this a power loss can undo the rename after a caller has acted on
+/// the save.
+fn sync_rename(path: &Path) -> std::io::Result<()> {
+    match path.parent() {
+        Some(directory) => std::fs::File::open(directory)?.sync_all(),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, render};
+    use std::path::PathBuf;
+
+    use super::{STATE_FILE, StateFile, Store, parse, render};
+
+    #[test]
+    fn the_uninstaller_looks_in_the_state_file() {
+        let uninstaller = include_str!("../../install.sh");
+        let (directory, file) = STATE_FILE.rsplit_once('/').unwrap();
+        assert!(uninstaller.contains(&format!("state={directory}\n")));
+        assert!(uninstaller.contains(&format!("\"$state/{file}\"")));
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_what_was_held() {
+        let file = StateFile::at(PathBuf::from("/nonexistent/frameguin/state"));
+        file.set("held", Some("1".into()));
+        assert!(file.save("held", "2".into()).is_err());
+        assert_eq!(file.get("held").as_deref(), Some("1"));
+    }
 
     #[test]
     fn a_file_round_trips_with_its_unknown_keys() {

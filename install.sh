@@ -63,6 +63,17 @@ if [ "${1:-}" = "--uninstall" ]; then
     # Stop running instances first: the resident tray app would otherwise
     # linger as a broken ghost after its binary and daemon are removed.
     pkill -x frameguin 2>/dev/null || true
+    state=/var/lib/frameguin
+    keep_state=
+    if [ "${2:-}" = "--keep-state" ]; then
+        keep_state=asked
+    # The next install would save a moved fan start still in the embedded
+    # controller as the factory's.
+    elif grep -qs '^fan_factory=' "$state/state" &&
+        ! busctl call "$app_id" /io/github/valeronm/Frameguin \
+            "${app_id}1.Thermal" SetFanShift n 0; then
+        keep_state=fan
+    fi
     systemctl stop frameguin-daemon.service 2>/dev/null || true
     systemctl disable frameguin-restore.service 2>/dev/null || true
     # Removing this script while it runs is safe: bash reads through an open
@@ -70,11 +81,18 @@ if [ "${1:-}" = "--uninstall" ]; then
     for ((i = 0; i < ${#files[@]}; i += 3)); do
         rm -f "${files[i + 2]}"
     done
-    if [ "${2:-}" != "--keep-state" ]; then
-        rm -rf /var/lib/frameguin
+    if [ -z "$keep_state" ]; then
+        rm -rf "$state"
     fi
     systemctl daemon-reload
     gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
+    if [ "$keep_state" = fan ]; then
+        echo "The fan could not be set back to Factory, so its original temperatures stay in $state."
+        echo "Once the embedded controller has restarted, that directory can be deleted."
+    fi
+    if [ -n "$keep_state" ]; then
+        echo "A fan setting other than Factory stays until the embedded controller restarts, which a power-off on battery makes it do."
+    fi
     echo "uninstalled. Per-user autostart entries remain; remove yours with:"
     echo "  rm -f ~/.config/autostart/$app_id.desktop"
     exit 0

@@ -115,7 +115,7 @@ pub trait EcLogControl {
     async fn log(&self) -> DeviceResult<EcLog>;
 }
 
-/// Read-only: the fan follows the EC's own curve.
+/// The fan follows the EC's own curve, of which only the start can be set.
 pub trait ThermalControl {
     /// What this device offers past its sensors and fans; fixed for the
     /// device's run.
@@ -131,6 +131,12 @@ pub trait ThermalControl {
     async fn fan_duties(&self) -> DeviceResult<Vec<FanDuty>>;
     /// Offered only under [`ThermalFeature::Throttle`]: one host command.
     async fn throttle(&self) -> DeviceResult<Throttle>;
+    /// Offered only under [`ThermalFeature::FanStart`]: how many degrees later
+    /// the fan starts than the firmware has it, and None where the EC holds
+    /// starts no shift gives, as another tool or a write that failed midway
+    /// leaves them.
+    async fn fan_shift(&self) -> DeviceResult<Option<i16>>;
+    async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()>;
 }
 
 /// What is plugged straight into the machine's USB root ports. Read-only,

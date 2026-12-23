@@ -16,7 +16,8 @@ running terminal commands as root.
 
 The main window adapts to your board and shows only the controls it supports:
 
-- **Power** — charger and battery status, charge limit, and charge speed.
+- **Power** — charger and battery status, charge limit, charge speed, and how early the fan
+  starts.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
 - **Lights** — power button LED brightness and charging LED controls.
 
@@ -46,9 +47,10 @@ in the tray.
 
 > **After a restart or sleep:** Firmware resets the charge limit and power
 > button LED to BIOS defaults at boot, and turns the touchscreen back on after a
-> lid open, suspend, or restart. Enable **Restore settings** in Preferences to
-> reapply the charge limit, charge speed, power button LED level, and
-> touchscreen state automatically after boot or resume. (Switched-off LEDs still
+> lid open, suspend, or restart. The fan setting is lost when the embedded
+> controller restarts, as it does after a power-off on battery. Enable **Restore settings** in Preferences to
+> reapply the charge limit, charge speed, power button LED level, fan setting,
+> and touchscreen state automatically after boot or resume. (Switched-off LEDs still
 > re-enable at restart.)
 
 ## Install

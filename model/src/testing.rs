@@ -97,6 +97,7 @@ pub(crate) struct Machine {
     pub(crate) flow: Cell<ChargeFlow>,
     pub(crate) thresholds: Cell<bool>,
     pub(crate) fan_duty: Cell<bool>,
+    pub(crate) fan_shift: Cell<i16>,
     pub(crate) limit: Cell<u8>,
     pub(crate) cap: Cell<ChargeCurrentLimit>,
     pub(crate) haptic_intensity: Cell<u8>,
@@ -128,6 +129,7 @@ impl Default for Machine {
             flow: Cell::new(block().state.flow),
             thresholds: Cell::new(true),
             fan_duty: Cell::new(true),
+            fan_shift: Cell::new(0),
             limit: Cell::new(NO_CHARGE_LIMIT),
             cap: Cell::new(ChargeCurrentLimit::NoLimit),
             haptic_intensity: Cell::new(50),
@@ -437,6 +439,15 @@ impl ThermalControl for Machine {
             requested: vec![ThrottleSource::Temperature],
             forced: Vec::new(),
         })
+    }
+
+    async fn fan_shift(&self) -> DeviceResult<Option<i16>> {
+        self.thermal.read(Some(self.fan_shift.get()))
+    }
+
+    async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()> {
+        self.fan_shift.set(degrees);
+        self.thermal.read(())
     }
 }
 

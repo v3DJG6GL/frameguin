@@ -1,10 +1,11 @@
 # Temperature sensors and fans over the EC
 
-The temperature sensors, fans and their thresholds, read and never set. The
-EC calls are `hardware/src/ec.rs`; the decoding is `hardware/src/thermal.rs`,
-apart from `ec.rs` so it is testable without an EC; the device is
-`hardware/src/device/thermal.rs`. [Fan control](#fan-control) is what the EC
-does with them on its own, read by none of that code.
+The temperature sensors, fans and their thresholds, and the one thing set:
+[where the fan starts](#where-the-fan-starts). The EC calls are
+`hardware/src/ec.rs`; the decoding is `hardware/src/thermal.rs` and the rules
+for moving a start `hardware/src/fan_start.rs`, apart from `ec.rs` so they
+are testable without an EC; the device is `hardware/src/device/thermal.rs`.
+[Fan control](#fan-control) is what the EC does with them on its own.
 
 Each section holds what the EC tree or this code establishes, then under
 **Observed** what was read on a machine. Every observation is from the
@@ -22,6 +23,8 @@ Every heading in the file appears here.
 - [Sensor names](#sensor-names)
 - [The processor die's ceiling](#the-processor-dies-ceiling)
 - [Thresholds](#thresholds)
+- [Where the fan starts](#where-the-fan-starts)
+  - [Persistence](#persistence)
 - [Throttle status](#throttle-status)
 - [Open](#open)
 - [Sources](#sources)
@@ -211,6 +214,70 @@ sits above the 100 °C
 [that sensor can read](#the-processor-dies-ceiling), so neither its fan
 ramp nor its trip points engage on PECI's own reading — the thermistors
 drive the fan instead.
+
+## Where the fan starts
+
+Moving a sensor's `temp_fan_off` moves where the
+[stock fan logic](#fan-control) starts the fan for it. The rest of that
+sensor's thresholds go back with it as read, `EC_CMD_THERMAL_SET_THRESHOLD`
+version 1 taking the whole structure.
+
+- The handler, `thermal_command_set_threshold` in `common/thermal.c`, checks
+  the sensor's index and none of the temperatures.
+- The fan follows the highest percentage across the sensors, so a quieter
+  fan needs every sensor that leads it moved. Under a long load that is more
+  than the processor's: see below.
+- `temp_fan_max` is written at its factory value, which moves it only where
+  another tool had. Moving a whole ramp down with its start puts a
+  narrow one, as memory's 40 to 50 °C, at full speed under an ordinary load.
+- The battery's sensor stays put, heat being what ages the pack, and so does
+  a ramp starting at 100 °C or above, which the firmware put out of reach.
+- A board whose fan logic is its own does not read the ramps the stock way:
+  `marigold`, `lotus`, `tulip` and `dogwood`.
+
+### Persistence
+
+The thresholds are in the EC's RAM, set from the devicetree as it boots.
+They outlive a suspend and a host reboot, and an EC restart resets them,
+[waking from hibernation](ec.md) included. The suspend is observed; the rest
+is from the source.
+
+The factory temperatures are compiled into the firmware and no command gives
+them back, so the daemon keeps them beside the EC's build string before the
+first write. The string carries the build's time and builder, which tells two
+builds of one version apart unless both were made with `--repro`.
+
+### Observed
+
+`local_f75397@4c`'s start set from 40 to 30 °C with the machine idle and the
+fan stopped:
+
+| Read | Fan | By the formula |
+|---|---|---|
+| At 38 °C, seconds after the write | about 2470 RPM | about 2500 |
+| At 35 °C, after a 30 second suspend | 2250 RPM | 2234 |
+| Start set back to 40 °C | stopped | 0 |
+
+Ten minutes with every processor thread loaded, then five of cooling, at the
+factory thresholds and with every start moved 5 °C later, each sensor as it
+began and at its highest:
+
+| Sensor | Factory | 5 °C later |
+|---|---|---|
+| `cpu_f75303@4d` | 34, 63 °C | 43, 68 °C |
+| `ddr_f75303@4d` | 31, 50 °C | 36, 52 °C |
+| `local_f75397@4c` | 33, 60 °C | 43, 63 °C |
+| `battery_temp@b` | 30, 35 °C | 32, 37 °C |
+
+- `cpu_f75303@4d` leads the fan from the start and `ddr_f75303@4d` takes over,
+  after five and a half minutes at the factory thresholds and four with the
+  later start.
+- With the later start memory reached 50 °C, its full speed, after five
+  minutes, and the fan ran at about 6200 RPM from then on. At the factory
+  thresholds it ended the load at about 5200 RPM.
+- The second run began up to 10 °C warmer, so the difference between the two
+  cannot be put down to the later start. It does show that a later start need
+  not be quieter under a long load.
 
 ## Throttle status
 

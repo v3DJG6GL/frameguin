@@ -28,6 +28,7 @@ section marks its finding untested, means exactly that.
 | [Haptic touchpad](touchpad.md#persistence) | Kept | Kept | Kept |
 | [Touchscreen, pad route](touchscreen.md#persistence) | **Lost** | **Lost** | not a case |
 | [Touchscreen, panel route](touchscreen.md#persistence) | Unknown | Unknown | Unknown |
+| [Fan start](thermal.md#persistence) | Kept | Kept | **Lost** |
 | [USB-C port enable](usb-c.md#persistence) | Kept | Kept | **Lost** |
 | [Input deck mode](chassis.md#persistence) | Kept | Kept | **Lost** |
 
