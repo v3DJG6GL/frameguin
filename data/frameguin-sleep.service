@@ -1,0 +1,18 @@
+[Unit]
+Description=Frameguin power LED hand-back before suspend and hibernate
+Documentation=https://github.com/valeronm/frameguin
+# Wanted by sleep.target and ordered before it, which every sleep service
+# pulls in on the way down; the suspend and hibernate targets themselves
+# are reached only once the sleep returns. A fingerprint blink the sleep
+# cut off would leave the power LED held.
+Before=sleep.target
+
+[Service]
+Type=oneshot
+# Asks a daemon already up and starts none: a blink runs only in one, and
+# starting one would hold up the sleep for detection. The leading dash
+# lets the call fail where no daemon is up.
+ExecStart=-busctl --auto-start=no call io.github.valeronm.Frameguin /io/github/valeronm/Frameguin io.github.valeronm.Frameguin1 PrepareSleep
+
+[Install]
+WantedBy=sleep.target

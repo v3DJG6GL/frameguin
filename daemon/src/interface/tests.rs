@@ -2,23 +2,24 @@
 //! answering as told.
 
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use async_io::Async;
 use frameguin_contract::{
     BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
     ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
-    PortPartner, PowerLedFeature, PowerLedLevel, PowerOffCause, ResetReason, Temperature,
-    ThermalFeature, Throttle, VENDOR,
+    PortPartner, PowerLedControl, PowerLedFeature, PowerLedLevel, PowerOffCause, ResetReason,
+    Temperature, ThermalFeature, Throttle, VENDOR,
 };
+use frameguin_hardware::blink::{Event, PHASE, Schedule};
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::charging_led::ChargingLed;
 use frameguin_hardware::device::chassis::Chassis;
 use frameguin_hardware::device::ec_log::EcLogDevice;
 use frameguin_hardware::device::ports::Ports;
-use frameguin_hardware::device::power_led::PowerLed;
+use frameguin_hardware::device::power_led::{Blink, PowerLed};
 use frameguin_hardware::device::privacy_switches::PrivacySwitches;
 use frameguin_hardware::device::thermal::Thermal;
 use frameguin_hardware::device::touchpad::Touchpad;
@@ -28,9 +29,9 @@ use frameguin_hardware::mirror::Mirrors;
 use frameguin_hardware::part::Identity;
 use frameguin_hardware::restore::Restore;
 use frameguin_hardware::testing::{
-    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, Gauge, Haptic, Hub, LedEc, Leds, Memory,
+    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, Gauge, Haptic, Hub, LedEc, Leds, Log, Memory,
     ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents, battery_identity,
-    block, cap, display_identity, mirrors, product, touchpad_identity,
+    block, cap, display_identity, mirrors, product, ready, touchpad_identity, writes,
 };
 use frameguin_wire::{FrameguinProxy, Proxies, from_bus_error, proxy};
 use futures_lite::future::{block_on, or};
@@ -754,4 +755,97 @@ fn a_device_detection_did_not_find_is_not_on_the_bus() {
         assert!(p.usb.get_attached().await.is_ok());
         assert!(p.ec_log.get_log().await.is_ok());
     });
+}
+
+fn reader(needed: bool, present: bool) -> Event {
+    Event::Reader {
+        path: "/net/reactivated/Fprint/Device/0".into(),
+        finger_needed: Some(needed),
+        finger_present: Some(present),
+    }
+}
+
+/// The machine served with its power LED's blink switched on, the LED's
+/// writes kept in the log it answers with.
+fn blinking(machine: &Machine, authorized: bool) -> (Peer, Blink, Log) {
+    let mirrors = machine.mirrors();
+    let log = Log::default();
+    let mut devices = machine.devices(&mirrors);
+    let led = PowerLed::new(
+        machine.led.clone(),
+        Box::new(Leds {
+            log: log.clone(),
+            ..Leds::default()
+        }),
+        true,
+        &mirrors,
+    );
+    ready(led.set_fingerprint_blink(true)).unwrap();
+    let blink = led.blink();
+    devices.power_led = Some(led);
+    let peer = serve_restoring(authorized, devices, mirrors.restore());
+    (peer, blink, log)
+}
+
+#[test]
+fn a_sleep_hands_a_blinking_led_back_and_a_restore_lets_it_blink_again() {
+    let (peer, blink, log) = blinking(&Machine::new(), true);
+    let (mut schedule, t0) = (Schedule::default(), Instant::now());
+    schedule.hear(reader(true, false));
+    blink.follow(&mut schedule, t0).unwrap();
+    peer.run(|p| async move {
+        root(&p).await.prepare_sleep().await.unwrap();
+    });
+    schedule.hear(reader(true, true));
+    schedule.hear(reader(true, false));
+    blink.follow(&mut schedule, t0 + PHASE).unwrap();
+    assert_eq!(writes(&log), ["lit", "darken", "release"]);
+    peer.run(|p| async move {
+        root(&p).await.restore().await.unwrap();
+    });
+    blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
+    assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+}
+
+#[test]
+fn a_wait_open_through_a_restore_blinks_after_the_level_is_written_back() {
+    let machine = Machine::new();
+    let (peer, blink, log) = blinking(&machine, true);
+    peer.run(|p| async move {
+        root(&p).await.set_restore(true).await.unwrap();
+        p.battery.set_charge_limit(80).await.unwrap();
+        p.power_led.set_level(PowerLedLevel::Low).await.unwrap();
+        root(&p).await.prepare_sleep().await.unwrap();
+    });
+    machine.post_resends_its_own();
+    let schedule = Arc::new(Mutex::new(Schedule::default()));
+    schedule.lock().unwrap().hear(reader(true, false));
+    let look = {
+        let (blink, schedule) = (blink.clone(), schedule.clone());
+        move || {
+            blink
+                .follow(&mut schedule.lock().unwrap(), Instant::now())
+                .unwrap();
+        }
+    };
+    assert!(machine.charger.on_limit.set(Box::new(look.clone())).is_ok());
+    peer.run(|p| async move {
+        root(&p).await.restore().await.unwrap();
+    });
+    assert_eq!(*machine.charger.limit.lock().unwrap(), 80);
+    look();
+    assert_eq!(writes(&log), ["lit"]);
+}
+
+#[test]
+fn a_sleep_refused_by_polkit_leaves_a_blink_running() {
+    let (peer, blink, log) = blinking(&Machine::new(), false);
+    let (mut schedule, t0) = (Schedule::default(), Instant::now());
+    schedule.hear(reader(true, false));
+    blink.follow(&mut schedule, t0).unwrap();
+    peer.run(|p| async move {
+        assert!(denied(root(&p).await.prepare_sleep().await));
+    });
+    blink.follow(&mut schedule, t0 + PHASE).unwrap();
+    assert_eq!(writes(&log), ["lit", "dark"]);
 }

@@ -53,6 +53,7 @@ files=(
     # manager.
     644 "$rendered/frameguin-daemon.service"   "/etc/systemd/system/frameguin-daemon.service"
     644 "$data/frameguin-restore.service"      "/etc/systemd/system/frameguin-restore.service"
+    644 "$data/frameguin-sleep.service"        "/etc/systemd/system/frameguin-sleep.service"
     644 "$data/$app_id.policy"                 "/usr/share/polkit-1/actions/$app_id.policy"
     644 "$data/$app_id.desktop"                "/usr/share/applications/$app_id.desktop"
     644 "$data/icons/$app_id.svg"              "/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
@@ -79,6 +80,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     fi
     systemctl stop frameguin-daemon.service 2>/dev/null || true
     systemctl disable frameguin-restore.service 2>/dev/null || true
+    systemctl disable frameguin-sleep.service 2>/dev/null || true
     # Removing this script while it runs is safe: bash reads through an open
     # descriptor, which unlink does not invalidate.
     for ((i = 0; i < ${#files[@]}; i += 3)); do
@@ -192,6 +194,7 @@ gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
 systemctl daemon-reload
 systemctl enable frameguin-restore.service
+systemctl enable frameguin-sleep.service
 # Pick up the new bus policy without restarting the bus.
 systemctl reload dbus 2>/dev/null || busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig || true
 # Restart the daemon if a previous version is running; activation restarts it on demand.

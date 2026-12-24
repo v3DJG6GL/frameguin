@@ -27,8 +27,9 @@ const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const BUS_DRIVER: &str = "org.freedesktop.DBus";
 
 /// How often the thread looks round while nothing blinks: every event and
-/// the switch wake it, but an LED whose hand-back was refused is only seen
-/// by looking.
+/// the switch wake it, but the end of a sleep's pause, with a wait still
+/// owed its blink, and an LED whose hand-back was refused are only seen by
+/// looking.
 const IDLE: Duration = Duration::from_secs(2);
 
 /// How long a connection the bus refused or closed waits before the next.

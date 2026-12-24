@@ -88,6 +88,12 @@ impl Stored for Holder {
 /// reports the duty, only the level it will eventually become.
 const LEVEL_SETTLE: Duration = Duration::from_millis(150);
 
+/// How long a blink stays paused for a sleep that has not been followed by
+/// a restore: long enough to cover the way down, short enough that a sleep
+/// called off does not leave the blink stopped. Counted on the monotonic
+/// clock, so time asleep does not run it down.
+const SLEEP_PAUSE: Duration = Duration::from_mins(1);
+
 pub struct PowerLed {
     ec: Arc<dyn PowerLedEc>,
     levels: Vec<PowerLedLevel>,
@@ -117,6 +123,7 @@ struct Lead {
 struct Blinking {
     /// Who the LED goes back to, while a blink has it.
     holder: Option<Holder>,
+    paused_until: Option<Instant>,
     /// Set for the daemon's exit: a blink started after it would be left
     /// with nobody to end it.
     stopped: bool,
@@ -168,8 +175,8 @@ impl Lead {
         None
     }
 
-    fn may_start(blinking: &Blinking) -> bool {
-        !blinking.stopped
+    fn may_start(blinking: &Blinking, now: Instant) -> bool {
+        !blinking.stopped && blinking.paused_until.is_none_or(|until| now >= until)
     }
 
     fn start(&self, blinking: &mut Blinking) {
@@ -300,10 +307,10 @@ impl Blink {
         let _ = self.0.woken.set(Box::new(wake));
     }
 
-    /// Does what `schedule` has due at `now`. A run is not started once
-    /// the daemon is stopping, and its wait is offered again by each call
-    /// until one may start; a run ended by a level written is not resumed.
-    /// With the switch off
+    /// Does what `schedule` has due at `now`. A run is not started where
+    /// a sleep is near, and its wait is offered again by each call until
+    /// one may start; a run ended by a level written or by the sleep is not
+    /// resumed. With the switch off
     /// nothing runs, and the schedule is told so a wait still open when it
     /// comes back on is blinked for. A write the kernel refuses ends the
     /// run and hands the LED back; a hand-back it refuses is tried again on
@@ -317,12 +324,13 @@ impl Blink {
         }
         while let Some(due) = schedule.due(now) {
             let outcome = match due {
-                Due::Start if Lead::may_start(&blinking) => {
+                Due::Start if Lead::may_start(&blinking, now) => {
                     lead.start(&mut blinking);
                     Ok(())
                 }
-                // An exit whose hand-back was refused still has a holder.
-                Due::Phase(lit) if blinking.holder.is_some() && Lead::may_start(&blinking) => {
+                // A sleep or an exit whose hand-back was refused still has a
+                // holder.
+                Due::Phase(lit) if blinking.holder.is_some() && Lead::may_start(&blinking, now) => {
                     lead.leds.flash(lit)
                 }
                 // Out of the loop, `due` answering the same start again.
@@ -346,6 +354,24 @@ impl Blink {
             return lead.hand_back(&mut blinking);
         }
         Ok(())
+    }
+
+    /// Hands the LED back for a sleep, and starts no blink until
+    /// [`Blink::resume`], or for [`SLEEP_PAUSE`] where no resume comes.
+    /// Awaits the lock rather than blocking on it, being called from the
+    /// bus, where a setter may hold it across a timer.
+    pub async fn suspend(&self) -> DeviceResult<()> {
+        self.suspend_at(Instant::now()).await
+    }
+
+    async fn suspend_at(&self, now: Instant) -> DeviceResult<()> {
+        let mut blinking = self.0.writing.lock().await;
+        blinking.paused_until = Some(now + SLEEP_PAUSE);
+        self.0.hand_back(&mut blinking)
+    }
+
+    pub async fn resume(&self) {
+        self.0.writing.lock().await.paused_until = None;
     }
 
     /// Hands the LED back for the daemon's exit; no blink starts after.
@@ -472,7 +498,7 @@ mod tests {
     use frameguin_contract::{DeviceError, PowerLedControl, PowerLedFeature, PowerLedLevel};
     use futures_lite::future::poll_once;
 
-    use super::{Brightness, KEY_BLINKING, KEY_BRIGHTNESS, PowerLed, Restorable};
+    use super::{Brightness, KEY_BLINKING, KEY_BRIGHTNESS, PowerLed, Restorable, SLEEP_PAUSE};
     use crate::blink::{CAP, Event, PHASE, Schedule};
     use crate::mirror::Mirrors;
     use crate::state::Store;
@@ -762,6 +788,48 @@ mod tests {
     }
 
     #[test]
+    fn a_sleep_hands_the_led_back_and_no_blink_starts_until_the_resume() {
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        ready(blink.suspend_at(t0)).unwrap();
+        blink.follow(&mut schedule, t0 + PHASE).unwrap();
+        schedule.hear(touched());
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
+        assert_eq!(writes(&log), ["lit", "darken", "release"]);
+        ready(blink.resume());
+        schedule.hear(touched());
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0 + PHASE * 3).unwrap();
+        assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+    }
+
+    #[test]
+    fn a_wait_begun_before_the_resume_blinks_once_the_pause_is_over() {
+        for resumed in [true, false] {
+            let (Bench { led, log, .. }, _) = switched_on(&FULL);
+            let (blink, t0) = (led.blink(), Instant::now());
+            let mut schedule = Schedule::default();
+            ready(blink.suspend_at(t0)).unwrap();
+            schedule.hear(waiting());
+            blink.follow(&mut schedule, t0 + PHASE).unwrap();
+            assert!(writes(&log).is_empty());
+            assert_eq!(schedule.next(), None);
+            let after = if resumed {
+                ready(blink.resume());
+                t0 + PHASE * 2
+            } else {
+                t0 + SLEEP_PAUSE
+            };
+            blink.follow(&mut schedule, after).unwrap();
+            assert_eq!(writes(&log), ["lit"]);
+        }
+    }
+
+    #[test]
     fn a_stopped_blink_hands_the_led_back_and_starts_no_other() {
         let (Bench { led, log, .. }, _) = switched_on(&FULL);
         let (blink, t0) = (led.blink(), Instant::now());
@@ -845,18 +913,25 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_the_kernel_refuses_ends_the_blink_all_the_same() {
-        let (Bench { led, log, .. }, _) = switched_on(&Machine {
-            refusing: Refusing::Kernel,
-            ..FULL
-        });
-        let (blink, t0) = (led.blink(), Instant::now());
-        let mut schedule = Schedule::default();
-        schedule.hear(waiting());
-        blink.follow(&mut schedule, t0).unwrap();
-        assert!(blink.stop().is_err());
-        assert!(blink.follow(&mut schedule, t0 + PHASE).is_err());
-        assert_eq!(writes(&log), ["lit", "darken", "darken"]);
+    fn a_sleep_or_a_stop_the_kernel_refuses_ends_the_blink_all_the_same() {
+        for stopped in [false, true] {
+            let (Bench { led, log, .. }, _) = switched_on(&Machine {
+                refusing: Refusing::Kernel,
+                ..FULL
+            });
+            let (blink, t0) = (led.blink(), Instant::now());
+            let mut schedule = Schedule::default();
+            schedule.hear(waiting());
+            blink.follow(&mut schedule, t0).unwrap();
+            let handed_back = if stopped {
+                blink.stop()
+            } else {
+                ready(blink.suspend_at(t0))
+            };
+            assert!(handed_back.is_err());
+            assert!(blink.follow(&mut schedule, t0 + PHASE).is_err());
+            assert_eq!(writes(&log), ["lit", "darken", "darken"]);
+        }
     }
 
     #[test]

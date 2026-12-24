@@ -42,8 +42,11 @@ pub trait Frameguin {
     /// after a boot or a resume.
     async fn get_restore(&self) -> zbus::Result<bool>;
     async fn set_restore(&self, enabled: bool) -> zbus::Result<()>;
-    /// Writes them back now; nothing while the switch is off.
+    /// Writes them back now where the switch is on; a blink paused for a
+    /// sleep and the touchpad's mirrored settings are taken up either way.
     async fn restore(&self) -> zbus::Result<()>;
+    /// Ends a blink before a sleep, and starts none until the next restore.
+    async fn prepare_sleep(&self) -> zbus::Result<()>;
 }
 
 /// The haptic touchpad, on its own interface at the same path. Absent from
