@@ -472,7 +472,8 @@ impl Drawing {
         overlay.add_controller(drag);
     }
 
-    /// A double click away from every point adds one where it landed.
+    /// A double click away from every point adds one where it landed, short
+    /// of the stretch past where a point may go.
     fn connect_add(&self, overlay: &gtk::Overlay) {
         let add = gtk::GestureClick::new();
         let adding = self.clone();
@@ -481,7 +482,7 @@ impl Drawing {
                 return;
             }
             adding.edit(|draft, plot| {
-                if plot.hit(&draft.curve.points, x, y).is_some() {
+                if !plot.editable(x) || plot.hit(&draft.curve.points, x, y).is_some() {
                     return Step::Ignored;
                 }
                 let Some(index) = curve::insert(&mut draft.curve, plot.celsius_at(x)) else {
@@ -938,8 +939,9 @@ fn help_button() -> gtk::MenuButton {
             "The fan follows the hottest of the sensors the firmware's own fan control \
              watches, which the dashed line marks. A speed is a share of the range the fan \
              runs in: 1% is its slowest, and 0% stops it. The last point always stays at \
-             full speed, by 100 °C at the latest. Frameguin follows the curve through a sleep \
-             and a restart, until the switch is turned off."
+             full speed, by 100 °C at the latest, and the hatched stretch past it holds the fan \
+             there. Frameguin follows the curve through a sleep and a restart, until the switch \
+             is turned off."
                 .into(),
         ),
     ];

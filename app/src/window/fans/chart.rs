@@ -18,6 +18,9 @@ use crate::layers::BLUE_CLASS;
 /// Where the temperature axis starts unless the curve's first point is
 /// cooler.
 pub(super) const AXIS_FROM_CELSIUS: u8 = 20;
+/// Where the temperature axis ends: past [`MAX_CURVE_CELSIUS`], where no
+/// point may go, so a sensor reading hotter is still marked where it reads.
+const AXIS_TO_CELSIUS: u8 = 110;
 /// The grid's spacing along the temperature axis, whichever labels it
 /// carries.
 const CELSIUS_GRID: u8 = 10;
@@ -51,8 +54,11 @@ const DOT_GAP: f64 = 2.0;
 /// drawn radius so a thin ring stays easy to grab.
 const HIT_RADIUS: f64 = 12.0;
 const DASH: [f64; 2] = [3.0, 3.0];
+/// The spacing of the hatching over the stretch no point may go.
+const HATCH: f64 = 6.0;
 
 const VERTICAL_ALPHA: f64 = 0.06;
+const HATCH_ALPHA: f64 = 0.08;
 const HORIZONTAL_ALPHA: f64 = 0.11;
 const AXIS_ALPHA: f64 = 0.25;
 const LABEL_ALPHA: f64 = 0.55;
@@ -147,7 +153,9 @@ impl Frame {
                 .max(pill + PILL_GAP)
                 .max(half + UNIT_GAP + unit)
                 .ceil(),
-            right: half.max(pill / 2.0).max(HELD_RADIUS + HELD_HALO).ceil(),
+            // No label or point sits at the axis's end, only the marker's
+            // dot for a reading past it.
+            right: DOT_RADIUS.ceil(),
             top: (LIVE_TOP + pill_height + LIVE_GAP).ceil(),
             bottom: (TICK_GAP + line).max(PILL_GAP + pill_height).ceil() + 1.0,
         }
@@ -183,7 +191,7 @@ impl Plot {
     }
 
     fn degrees(self) -> f64 {
-        f64::from(MAX_CURVE_CELSIUS.saturating_sub(self.coolest).max(1))
+        f64::from(AXIS_TO_CELSIUS.saturating_sub(self.coolest).max(1))
     }
 
     pub(super) fn x(self, celsius: f64) -> f64 {
@@ -201,7 +209,12 @@ impl Plot {
         )
     }
 
-    /// The temperature under `x`, held to the axis.
+    /// Whether `x` is short of the stretch past [`MAX_CURVE_CELSIUS`].
+    pub(super) fn editable(self, x: f64) -> bool {
+        x <= self.x(f64::from(MAX_CURVE_CELSIUS))
+    }
+
+    /// The temperature under `x`, held to where a point may go.
     pub(super) fn celsius_at(self, x: f64) -> u8 {
         let celsius =
             f64::from(self.coolest) + (x - self.frame.left) / self.span_x() * self.degrees();
@@ -230,7 +243,7 @@ impl Plot {
 
     /// The temperature the marker stands at, held to the axis.
     fn marked(self, now: i32) -> f64 {
-        f64::from(now.clamp(i32::from(self.coolest), i32::from(MAX_CURVE_CELSIUS)))
+        f64::from(now.clamp(i32::from(self.coolest), i32::from(AXIS_TO_CELSIUS)))
     }
 }
 
@@ -446,7 +459,7 @@ fn paint_grid(
     let pills = pills(area, plot, view);
     let (left, right) = (
         plot.x(f64::from(plot.coolest)),
-        plot.x(f64::from(MAX_CURVE_CELSIUS)),
+        plot.x(f64::from(AXIS_TO_CELSIUS)),
     );
     let (top, bottom) = (plot.y(f64::from(MAX_FAN_PERCENT)), plot.y(0.0));
     let figure = |value| text(area, &tick_label(value), pango::Weight::Normal);
@@ -463,8 +476,11 @@ fn paint_grid(
     );
 
     cr.set_line_width(1.0);
+    hatch(cr, plot.x(f64::from(MAX_CURVE_CELSIUS)), right, top, bottom);
+    tint(cr, area, HATCH_ALPHA);
+    cr.stroke()?;
     tint(cr, area, VERTICAL_ALPHA);
-    for celsius in ticks(plot.coolest, MAX_CURVE_CELSIUS, CELSIUS_GRID) {
+    for celsius in ticks(plot.coolest, AXIS_TO_CELSIUS, CELSIUS_GRID) {
         if celsius > plot.coolest {
             let x = crisp(plot.x(f64::from(celsius)));
             cr.move_to(x, top);
@@ -518,6 +534,19 @@ fn paint_grid(
     Ok(())
 }
 
+/// Diagonals across the box from `left` to `right` and `top` to `bottom`,
+/// cut to it.
+fn hatch(cr: &cairo::Context, left: f64, right: f64, top: f64, bottom: f64) {
+    let height = bottom - top;
+    let mut x = left - height;
+    while x < right {
+        let (from, to) = (x.max(left), (x + height).min(right));
+        cr.move_to(from, bottom - (from - x));
+        cr.line_to(to, bottom - (to - x));
+        x += HATCH;
+    }
+}
+
 fn paint_marker(cr: &cairo::Context, plot: Plot, view: &View) -> Result<(), cairo::Error> {
     let Some(now) = view.now else {
         return Ok(());
@@ -541,7 +570,7 @@ fn paint_curve(
     };
     let (left, right) = (
         plot.x(f64::from(plot.coolest)),
-        plot.x(f64::from(MAX_CURVE_CELSIUS)),
+        plot.x(f64::from(AXIS_TO_CELSIUS)),
     );
     let (top, bottom) = (plot.y(f64::from(MAX_FAN_PERCENT)), plot.y(0.0));
     cr.move_to(left, plot.y(f64::from(first.percent)));
@@ -693,7 +722,7 @@ fn paint_now(
 
 #[cfg(test)]
 mod tests {
-    use frameguin_contract::CurvePoint;
+    use frameguin_contract::{CurvePoint, FanCurve};
 
     use super::{Frame, Look, Plot, Rect, View, on_line};
 
@@ -731,7 +760,7 @@ mod tests {
     fn the_ends_of_the_axes_are_where_the_plot_starts_and_stops() {
         let plot = plot();
         assert!((plot.x(20.0) - FRAME.left).abs() < f64::EPSILON);
-        assert!((plot.x(100.0) - (FRAME.left + 800.0)).abs() < f64::EPSILON);
+        assert!((plot.x(110.0) - (FRAME.left + 800.0)).abs() < f64::EPSILON);
         assert!((plot.y(100.0) - FRAME.top).abs() < f64::EPSILON);
         assert!((plot.y(0.0) - (FRAME.top + 100.0)).abs() < f64::EPSILON);
     }
@@ -743,6 +772,36 @@ mod tests {
         assert_eq!(plot.celsius_at(10_000.0), 100);
         assert_eq!(plot.percent_at(-50.0), 100);
         assert_eq!(plot.percent_at(10_000.0), 0);
+    }
+
+    #[test]
+    fn past_the_hottest_point_the_axis_reads_but_takes_no_point() {
+        let plot = plot();
+        assert!(plot.editable(plot.x(100.0)));
+        assert!(!plot.editable(plot.x(100.5)));
+        assert_eq!(plot.celsius_at(plot.x(106.0)), 100);
+    }
+
+    #[test]
+    fn the_marker_stands_at_the_reading_up_to_either_end_of_the_axis() {
+        let plot = plot();
+        assert!((plot.marked(105) - 105.0).abs() < f64::EPSILON);
+        assert!((plot.marked(110) - 110.0).abs() < f64::EPSILON);
+        assert!((plot.marked(125) - 110.0).abs() < f64::EPSILON);
+        assert!((plot.marked(5) - 20.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_line_past_the_last_point_is_what_the_daemon_asks() {
+        let curve = FanCurve {
+            points: vec![at(40, 0), at(70, 30), at(95, 100)],
+        };
+        for celsius in 95..=110 {
+            assert_eq!(
+                on_line(&curve.points, f64::from(celsius)),
+                Some(f64::from(curve.percent_at(celsius)))
+            );
+        }
     }
 
     #[test]
