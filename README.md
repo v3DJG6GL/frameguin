@@ -19,7 +19,9 @@ The main window adapts to your board and shows only the controls it supports:
 - **Power** — charger and battery status, charge limit, charge speed, and how early the fan
   starts.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
-- **Lights** — power button LED brightness and charging LED controls.
+- **Lights** — power button LED brightness, a fingerprint indicator that blinks
+  the power button while the fingerprint reader waits for a finger, and
+  charging LED controls.
 
 Two companion windows show what your machine is doing and what is inside it:
 
@@ -116,7 +118,9 @@ Once installed, launch Frameguin from your app grid or by running `frameguin`.
 ## How it works
 
 The GUI runs unprivileged and talks over D-Bus to a small system service
-(`frameguin-daemon`) that starts on demand and exits when idle.
+(`frameguin-daemon`) that starts on demand and exits when idle — unless it is
+watching the fingerprint reader for the power button's blink, which only a
+running daemon can do.
 
 - **Root isolation:** Only the daemon touches the hardware, accepting a fixed,
   validated set of operations.

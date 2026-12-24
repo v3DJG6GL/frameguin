@@ -74,6 +74,7 @@ Every heading in the file appears here.
 | | frameguin | framework_tool | YAFI | framework-tool-tui | framework-control |
 |---|---|---|---|---|---|
 | Power button LED | Set: levels, a percentage, off | Set: levels and a percentage, not off | Set: levels, and off among the other EC LEDs | Set: a percentage down to 5%, not off | — |
+| Power button blink for a fingerprint | Set | — | — | — | — |
 | Charging LED off | Set | — | Set, with its color | — | — |
 | Other EC LEDs | — | — | Set, write only | — | — |
 

@@ -293,6 +293,8 @@ it and the non-obvious constraints.
   the EC holds, apart from the device for the same reason —
   `ec_log.rs` what the uptime command says of the EC's restarts and the
   power-offs it forced, apart from `ec.rs` for the same reason —
+  `blink.rs` when a waiting reader has the power LED lit or dark, apart from
+  the power LED device for the same reason —
   `pd_controller.rs` what a PD controller reads of a port's state, cable,
   contract and bus and where each board's controllers sit, apart from
   `ec.rs` for the same reason — `edid.rs` what a
@@ -308,7 +310,8 @@ it and the non-obvious constraints.
   holds a mirrored value and whether it still holds it, where `dmi.rs`
   answers for the machine, which is the difference between a fact a reboot or
   a sleep changes and one that outlives both, `state.rs`
-  the keyed store for what cannot be read back and what was asked for, and
+  the keyed store for what cannot be read back, what was asked for and the
+  daemon's own policies, which no holder's life ends and no switch drops, and
   the spelling a value takes in it, `mirror.rs` the mirror a
   device reads and writes such a value through, declared under its own key
   and the `Lifetime` of whatever holds it, `restore.rs` the `Wanted` beside
@@ -324,7 +327,12 @@ it and the non-obvious constraints.
   a closed module keeps `pub` only where a public signature elsewhere
   carries it, which is the role traits and what `testing` spells in its
   own. `ec.rs` is every EC call, its lock discipline stated in its own
-  module doc. `daemon/src/main.rs` keeps the
+  module doc. The fingerprint blink's switch holds off the daemon's idle
+  exit, a policy only a running daemon carries out where every other
+  setting is a value the hardware holds: `daemon/src/fingerprint.rs`
+  carries it out on threads of its own, a host command stalling the bus's
+  executor, and `daemon/src/stop.rs` hands the LED back on a stop signal.
+  `daemon/src/main.rs` keeps the
   idle exit, and `daemon/src/root.rs` the `Daemon` object with the root
   interface and the serving of every device `detect()` found, where the
   fake daemon can serve a machine of its own; `daemon/src/interface/`
@@ -363,7 +371,8 @@ it and the non-obvious constraints.
   are the cases that meet them, a switch's prior value being its negation,
   or for a port what the last reading says — the touchscreen's wrong claim
   is "touch is off", the restore switch's that a setting will come back
-  after a restart, a port's whether anything plugged into it is powered.
+  after a restart, a port's whether anything plugged into it is powered. The
+  fingerprint blink's switch is a case too, claiming a prompt flashes the LED.
   The two EC LEDs
   meet the second and not the first — a level the kernel would not hand
   the power LED back for reads as Off, a charging LED the kernel took half
@@ -591,7 +600,10 @@ the product it was read from.
   activated by any client and exits idle, so a restore on every start would
   switch the touchscreen off hours into a run because a lid opening had
   switched it on, and the unit already covers the boot — a session starts
-  after `multi-user.target`, which waits on the oneshot. Re-asserting a
+  after `multi-user.target`, which waits on the oneshot. The fingerprint
+  blink's watch, a policy rather than a wanted value, is taken up on every
+  start where its switch is on: watching writes nothing until a reader waits,
+  and the unit's call at boot, resume and install starts one. Re-asserting a
   value in force costs nothing, so the call needs no record of having run.
   Recording happens only while the switch is on and switching it off drops
   every wanted value, so the store holds a wanted value exactly while the
@@ -603,6 +615,11 @@ the product it was read from.
   and keeping a mirror true is not the switch's to decide, a mirror being
   a claim about the hardware rather than a wanted value. A pad nothing set
   here is left as the other system left it.
+- A blinking power LED is handed back before a sleep:
+  `frameguin-sleep.service`, ordered before `sleep.target`, calls
+  `PrepareSleep` on a daemon already up, and no blink starts until the
+  next `Restore`, whatever the restore switch says, or for a minute where
+  none comes.
 - What the pack is asked directly falls into two groups, and the split is why
   one is a feature the battery offers and the other is not. The temperature,
   cell voltages and alarms have no fallback, so they are one operation behind

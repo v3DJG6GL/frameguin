@@ -96,8 +96,10 @@ interacts with. The interface is private to the pair — they are built,
 installed and upgraded together — so renaming, dropping or regrouping a
 method is a free change.
 
-What the daemon adds over the device is the idle clock and the polkit check
-every setter makes before anything else. The argument check and the skip of
+What the daemon adds over the device is the idle clock, the polkit check
+every setter makes before anything else, and for the power LED the thread
+a blink is driven on while the fingerprint reader waits, with the
+hand-back before a sleep. The argument check and the skip of
 a write already in place are the device's, inside its setter, so a caller
 that came straight to it gets the same answers.
 
@@ -203,6 +205,18 @@ the offer. A device whose detection fails transiently is off the bus until
 the daemon's next start. The rule's stronger case is kept: a *feature* — the
 power LED's custom levels, the pack's condition — is offer-only, and no
 method refuses a call on the strength of one.
+
+The power LED's column reaches further into the daemon than its
+interface. Its blink while the fingerprint reader waits is the daemon's
+own policy, switched by a setting in its state file, so it runs only while
+the daemon does: `daemon/src/fingerprint.rs` listens to fprintd on a
+connection of its own and drives the device's `Blink` on a thread,
+stamping the idle clock while the switch is on so the daemon does not exit
+from under it. When a run starts, lights and ends is
+`hardware/src/blink.rs`'s, apart from the device so the schedule is tested
+without an LED or a clock; who the LED is handed back to is the device's,
+under the same lock as its setters. `daemon/src/stop.rs` takes the stop
+signals and hands a blinking LED back before the daemon exits.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,
@@ -327,4 +341,6 @@ list: presence is the interface being on the bus, and the features a device
 offers beyond presence travel on its own interface. The root interface
 carries only what belongs to no device — the board, the inventory, the
 daemon's build, and the restore switch with the `Restore` call that
-`frameguin-restore.service` makes after a boot and a resume.
+`frameguin-restore.service` makes after a boot, a resume and an install,
+and the `PrepareSleep` call `frameguin-sleep.service` makes before a sleep,
+which ends a blink.
