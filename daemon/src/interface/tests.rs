@@ -9,8 +9,8 @@ use async_io::Async;
 use frameguin_contract::{
     BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
     ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
-    PortPartner, PowerLedLevel, PowerOffCause, ResetReason, Temperature, ThermalFeature, Throttle,
-    VENDOR,
+    PortPartner, PowerLedFeature, PowerLedLevel, PowerOffCause, ResetReason, Temperature,
+    ThermalFeature, Throttle, VENDOR,
 };
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
@@ -92,6 +92,7 @@ impl Machine {
             power_led: Some(PowerLed::new(
                 self.led.clone(),
                 Box::new(Leds::default()),
+                true,
                 mirrors,
             )),
             charging_led: ChargingLed::new(Box::new(Leds::default()), Arc::new(Sides::default())),
@@ -266,6 +267,11 @@ fn every_getter_answers_through_its_proxy() {
             (55, PowerLedLevel::High)
         );
         assert_eq!(p.power_led.get_levels().await.unwrap(), PowerLedLevel::ALL);
+        assert_eq!(
+            p.power_led.get_features().await.unwrap(),
+            [PowerLedFeature::FingerprintBlink]
+        );
+        assert!(!p.power_led.get_fingerprint_blink().await.unwrap());
         assert!(p.charging_led.get_enabled().await.unwrap());
         assert_eq!(
             p.charging_led.get_features().await.unwrap(),
@@ -361,6 +367,8 @@ fn every_setter_writes_when_polkit_allows() {
             p.power_led.get_brightness().await.unwrap().1,
             PowerLedLevel::Off
         );
+        p.power_led.set_fingerprint_blink(true).await.unwrap();
+        assert!(p.power_led.get_fingerprint_blink().await.unwrap());
         p.charging_led.set_enabled(false).await.unwrap();
         assert!(!p.charging_led.get_enabled().await.unwrap());
         assert_eq!(
@@ -405,10 +413,12 @@ fn a_refused_write_leaves_the_device_untouched() {
         assert!(denied(p.power_led.set_level(PowerLedLevel::Low).await));
         assert!(denied(p.power_led.set_brightness(20).await));
         assert!(denied(p.power_led.set_level(PowerLedLevel::Off).await));
+        assert!(denied(p.power_led.set_fingerprint_blink(true).await));
         assert_eq!(
             p.power_led.get_brightness().await.unwrap(),
             (55, PowerLedLevel::High)
         );
+        assert!(!p.power_led.get_fingerprint_blink().await.unwrap());
         assert!(denied(p.charging_led.set_enabled(false).await));
         assert!(p.charging_led.get_enabled().await.unwrap());
         assert!(denied(p.touchpad.set_haptic_intensity(25).await));
@@ -444,6 +454,7 @@ fn a_bad_argument_and_a_write_in_place_are_refused_where_polkit_refuses() {
         ));
         assert!(denied(p.power_led.set_brightness(0).await));
         assert!(denied(p.power_led.set_level(PowerLedLevel::Custom).await));
+        assert!(denied(p.power_led.set_fingerprint_blink(false).await));
         assert!(denied(p.touchpad.set_haptic_intensity(33).await));
         assert!(denied(p.touchscreen.set_enabled(true).await));
         assert!(denied(p.charging_led.set_enabled(true).await));

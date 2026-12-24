@@ -14,8 +14,8 @@ use crate::error::DeviceResult;
 use crate::vocabulary::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
-    DeckMode, DeckState, EcLog, ExtenderState, FanDuty, PortSet, PortState, PowerLedLevel,
-    PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    DeckMode, DeckState, EcLog, ExtenderState, FanDuty, PortSet, PortState, PowerLedFeature,
+    PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
 /// The machine every device is on; fixed for the implementor's run.
@@ -55,6 +55,16 @@ pub trait PowerLedControl {
     async fn levels(&self) -> DeviceResult<Vec<PowerLedLevel>>;
     async fn set_level(&self, level: PowerLedLevel) -> DeviceResult<()>;
     async fn set_brightness(&self, percent: u8) -> DeviceResult<()>;
+    /// What this LED offers past its levels; fixed for the device's run.
+    async fn features(&self) -> DeviceResult<Vec<PowerLedFeature>>;
+    /// Offered only under [`PowerLedFeature::FingerprintBlink`]: whether
+    /// the LED blinks while a fingerprint reader waits for a finger. A
+    /// policy the daemon carries out while it runs, kept across its
+    /// restarts; a blink never changes what [`Self::brightness`] answers.
+    async fn fingerprint_blink(&self) -> DeviceResult<bool>;
+    /// Offered only under [`PowerLedFeature::FingerprintBlink`]. Off ends
+    /// a blink in progress, handing the LED back as it was.
+    async fn set_fingerprint_blink(&self, enabled: bool) -> DeviceResult<()>;
 }
 
 /// The charge indicator: on while the EC's policy drives it, off while the

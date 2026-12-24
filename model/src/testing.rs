@@ -7,10 +7,10 @@ use frameguin_contract::{
     ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChargingLedControl, ChargingLedFeature,
     ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState,
     DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage, ExtenderState, Fan, FanDuty,
-    NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedLevel,
-    PrivacyState, PrivacySwitchesControl, Sensor, SensorReading, Temperature, ThermalControl,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, ThrottleSource,
-    TouchpadControl, TouchscreenControl, UsbControl,
+    NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedFeature,
+    PowerLedLevel, PrivacyState, PrivacySwitchesControl, Sensor, SensorReading, Temperature,
+    ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    ThrottleSource, TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::fixtures::card;
@@ -105,6 +105,7 @@ pub(crate) struct Machine {
     pub(crate) enabled: Cell<bool>,
     pub(crate) percent: Cell<u8>,
     pub(crate) level: Cell<PowerLedLevel>,
+    pub(crate) blink: Cell<bool>,
     pub(crate) lit: Cell<bool>,
 }
 
@@ -137,6 +138,7 @@ impl Default for Machine {
             enabled: Cell::new(true),
             percent: Cell::new(55),
             level: Cell::new(PowerLedLevel::High),
+            blink: Cell::new(false),
             lit: Cell::new(true),
         }
     }
@@ -356,6 +358,20 @@ impl PowerLedControl for Machine {
         self.power_led.write()?;
         self.percent.set(percent);
         self.level.set(PowerLedLevel::Custom);
+        Ok(())
+    }
+
+    async fn features(&self) -> DeviceResult<Vec<PowerLedFeature>> {
+        self.power_led.read(vec![PowerLedFeature::FingerprintBlink])
+    }
+
+    async fn fingerprint_blink(&self) -> DeviceResult<bool> {
+        self.power_led.read(self.blink.get())
+    }
+
+    async fn set_fingerprint_blink(&self, enabled: bool) -> DeviceResult<()> {
+        self.power_led.write()?;
+        self.blink.set(enabled);
         Ok(())
     }
 }

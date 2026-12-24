@@ -6,9 +6,9 @@
 use frameguin_contract::{
     BatteryAlarm, BatteryCondition, BatteryFeature, BatteryInfo, BatteryState, Board,
     ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, DeckState,
-    ExtenderStage, ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedLevel,
-    Sensor, SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState, Thresholds,
-    VENDOR,
+    ExtenderStage, ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedFeature,
+    PowerLedLevel, Sensor, SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState,
+    Thresholds, VENDOR,
 };
 use zvariant::serialized::Context;
 use zvariant::{LE, Type, to_bytes};
@@ -29,6 +29,7 @@ fn every_enum_crosses_the_bus_as_a_plain_string() {
     assert_eq!(ChassisFeature::SIGNATURE, "s");
     assert_eq!(DeckState::SIGNATURE, "s");
     assert_eq!(ThermalFeature::SIGNATURE, "s");
+    assert_eq!(PowerLedFeature::SIGNATURE, "s");
 }
 
 /// The shapes the interface actually carries, as they appear in
@@ -211,6 +212,14 @@ fn the_thermal_shapes_are_the_ones_the_methods_declare() {
 fn thermal_feature_names_are_kebab_case() {
     assert_eq!(wire_string(ThermalFeature::Thresholds), "thresholds");
     assert_eq!(wire_string(ThermalFeature::FanDuty), "fan-duty");
+}
+
+#[test]
+fn power_led_feature_names_are_kebab_case() {
+    assert_eq!(
+        wire_string(PowerLedFeature::FingerprintBlink),
+        "fingerprint-blink"
+    );
 }
 
 fn round_trip(temperature: Temperature) -> Temperature {

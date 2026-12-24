@@ -92,18 +92,20 @@ pub fn detect() -> Detected {
     let (touchscreen, controller_firmware) = hid.as_ref().map_or((None, None), |hid| {
         Touchscreen::detect(hid, &board, &mirrors)
     });
-    let power_led = ec.as_ref().and_then(|ec| PowerLed::detect(ec, &mirrors));
+    // One walk of the USB bus for every part read off it, as the HID bus
+    // above.
+    let bus = bus_devices();
+    let camera = camera::detect(&bus);
+    let fingerprint = fingerprint::detect(&bus);
+    let power_led = ec
+        .as_ref()
+        .and_then(|ec| PowerLed::detect(ec, fingerprint.is_some(), &mirrors));
     let battery = ec.as_ref().and_then(|ec| Battery::detect(ec, &mirrors));
     let mainboard = mainboard::detect(&board, ec.as_deref());
     let memory = memory::detect();
     let drives = storage::detect();
     let radios = wifi::detect();
     let displays = display::detect(controller_firmware);
-    // One walk of the USB bus for every part read off it, as the HID bus
-    // above.
-    let bus = bus_devices();
-    let camera = camera::detect(&bus);
-    let fingerprint = fingerprint::detect(&bus);
     let parts = mainboard
         .into_iter()
         .chain(battery.iter().map(Battery::identity).cloned())

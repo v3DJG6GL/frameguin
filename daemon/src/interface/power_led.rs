@@ -42,4 +42,24 @@ impl Served<PowerLed> {
             .await
             .map_err(fdo_error)
     }
+
+    async fn get_features(&self) -> fdo::Result<Vec<contract::PowerLedFeature>> {
+        self.device().features().await.map_err(fdo_error)
+    }
+
+    async fn get_fingerprint_blink(&self) -> fdo::Result<bool> {
+        self.device().fingerprint_blink().await.map_err(fdo_error)
+    }
+
+    async fn set_fingerprint_blink(
+        &self,
+        enabled: bool,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.authorized(&header)
+            .await?
+            .set_fingerprint_blink(enabled)
+            .await
+            .map_err(fdo_error)
+    }
 }
