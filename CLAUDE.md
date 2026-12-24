@@ -339,7 +339,9 @@ it and the non-obvious constraints.
   `daemon/src/stop.rs` hands back what they hold on a stop signal. The EC
   holds a fan's last speed, so a daemon killed or crashed hands it back
   too, through its service's `ExecStopPost=` running the binary with
-  `--hand-back-fans`, which opens no bus.
+  `--hand-back-fans`, which opens no bus, and one hung is killed by
+  systemd's watchdog, petted from the curve's thread so a stuck tick
+  starves it.
   `daemon/src/main.rs` keeps the
   idle exit, and `daemon/src/root.rs` the `Daemon` object with the root
   interface and the serving of every device `detect()` found, where the

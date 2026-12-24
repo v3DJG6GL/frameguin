@@ -260,6 +260,7 @@ curve hands the fan back with the auto command:
 | A sleep | `PrepareSleep`, from `frameguin-sleep.service` before `sleep.target`; the curve is paused and taken up by the next `Restore`, or after 60 s of the monotonic clock |
 | The daemon told to stop, idle or by systemd | the daemon, before it exits |
 | The daemon killed or crashed | `ExecStopPost=` in `frameguin-daemon.service`, running the daemon's binary with `--hand-back-fans` |
+| The daemon hung without exiting | `WatchdogSec=` in the same unit: the curve's thread pets the watchdog after each tick, and systemd kills a daemon that misses 30 s of them, after which `ExecStopPost=` runs as above |
 
 - `pwm_fan_stop`, on `HOOK_CHIPSET_SUSPEND`, returns early in S0ix under
   `CONFIG_POWER_S0IX`, which is on in `sakura`'s tree and most branches, so

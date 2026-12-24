@@ -4,13 +4,15 @@
 //! machine through `frameguin_hardware`. Setters require the polkit
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
 //! minutes, which a followed fan curve and the fingerprint blink's switch
-//! hold off; D-Bus activation restarts it on demand. With
+//! hold off; D-Bus activation restarts it on demand. Answers systemd's
+//! watchdog where its service asks for one. With
 //! `--hand-back-fans` it serves nothing and hands the fans back to the EC
 //! where a curve ran them, for its service to run once it has stopped.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use frameguin_daemon::watchdog::{self, Watchdog};
 use frameguin_daemon::{curve, fingerprint, root, stop};
 use frameguin_hardware::device;
 use frameguin_hardware::device::power_led::PowerLed;
@@ -52,8 +54,13 @@ fn serve() -> zbus::Result<()> {
             fingerprint::release(blink.as_ref());
         })?;
     }
+    // Petted by the curve's thread where there is one, which a hang leaving
+    // a fan at a stale speed would stop.
+    let watchdog = Watchdog::from_env();
     if let Some(fans) = &fans {
-        curve::follow(fans.clone(), last_used.clone())?;
+        curve::follow(fans.clone(), last_used.clone(), watchdog)?;
+    } else if let Some(watchdog) = watchdog {
+        watchdog::keep_alive(watchdog)?;
     }
     // Started whatever the switch says: it watches the switch, and listens
     // to the reader only once it is on.

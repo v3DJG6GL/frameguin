@@ -1,6 +1,9 @@
 //! The thread a fan curve is followed on. A curve is a policy only a running
 //! daemon carries out, so whatever ends the daemon hands the fans back: the
-//! stop signal here, and the service's stop for a daemon that died.
+//! stop signal here, and the service's stop for a daemon that died. A daemon
+//! hung with a fan at the last speed it set is killed by systemd's watchdog,
+//! petted from this thread after each tick so a tick that never returns is
+//! what starves it.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use frameguin_contract::{DeviceError, DeviceResult};
 use frameguin_hardware::device::thermal::Fans;
+
+use crate::watchdog::Watchdog;
 
 /// How often a curve reads the sensors and writes the fans.
 const TICK: Duration = Duration::from_secs(2);
@@ -18,14 +23,20 @@ const TICK: Duration = Duration::from_secs(2);
 /// while a curve is followed so the daemon does not exit from under it. A
 /// failure is logged when it starts and when it ends rather than every
 /// tick; a tick that panics hands the fans back to the EC and the next one
-/// tries again.
+/// tries again. `watchdog` is petted after every pass, a curve followed or
+/// not and a tick failed or not, since each leaves the fans either on the
+/// curve or with the EC.
 ///
 /// # Errors
 ///
 /// Where the thread cannot be started. The caller treats that as fatal: a
 /// daemon taking a curve it can never tick would leave the fans at the one
 /// speed the setter wrote.
-pub fn follow(fans: Fans, last_used: Arc<Mutex<Instant>>) -> std::io::Result<()> {
+pub fn follow(
+    fans: Fans,
+    last_used: Arc<Mutex<Instant>>,
+    watchdog: Option<Watchdog>,
+) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("fan curve".into())
         .spawn(move || {
@@ -46,6 +57,9 @@ pub fn follow(fans: Fans, last_used: Arc<Mutex<Instant>>) -> std::io::Result<()>
                     }
                 } else {
                     failing = false;
+                }
+                if let Some(watchdog) = &watchdog {
+                    watchdog.pet();
                 }
                 std::thread::sleep(TICK);
             }
@@ -95,12 +109,13 @@ pub fn hand_back_after_stop() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use frameguin_contract::{CurvePoint, DeviceError, FanCurve, Platform, ThermalControl};
     use frameguin_hardware::device::thermal::Thermal;
     use frameguin_hardware::testing::{FanWrite, Memory, Vents, mirrors, ready};
 
-    use super::{HAND_BACK_FANS, tick};
+    use super::{HAND_BACK_FANS, TICK, tick};
 
     fn tick_told(refuses: fn(&FanWrite) -> bool) -> (String, Vec<FanWrite>) {
         let vents = Arc::new(Vents::default());
@@ -148,5 +163,17 @@ mod tests {
         let service = include_str!("../../data/frameguin-daemon.service.in");
         let stop = format!("ExecStopPost=@LIBEXECDIR@/frameguin-daemon {HAND_BACK_FANS}\n");
         assert!(service.contains(&stop), "{service}");
+    }
+
+    #[test]
+    fn the_service_kills_a_daemon_that_stops_ticking() {
+        let service = include_str!("../../data/frameguin-daemon.service.in");
+        let watchdog = service
+            .lines()
+            .find_map(|line| line.strip_prefix("WatchdogSec="))
+            .expect("no WatchdogSec");
+        let seconds: u64 = watchdog.parse().unwrap();
+        assert!(Duration::from_secs(seconds) >= 10 * TICK, "{watchdog}");
+        assert!(!service.contains("NotifyAccess=none"), "{service}");
     }
 }

@@ -7,3 +7,4 @@ pub mod root;
 mod served;
 mod service;
 pub mod stop;
+pub mod watchdog;

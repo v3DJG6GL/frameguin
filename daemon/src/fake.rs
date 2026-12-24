@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     };
     let last_used = Arc::new(Mutex::new(Instant::now()));
     if let Some(fans) = detected.devices.thermal.as_ref().and_then(Thermal::fans)
-        && let Err(e) = curve::follow(fans, last_used.clone())
+        && let Err(e) = curve::follow(fans, last_used.clone(), None)
     {
         eprintln!("{e}");
         return ExitCode::FAILURE;

@@ -9,6 +9,10 @@ ExecStart=@LIBEXECDIR@/frameguin-daemon
 # Run however the daemon ended, a crash or a kill included: a fan curve is
 # followed only while it runs, and the EC holds the last speed it set.
 ExecStopPost=@LIBEXECDIR@/frameguin-daemon --hand-back-fans
+# Petted from the thread a fan curve is followed on, so a daemon hung
+# without exiting is killed and the line above runs; well above the 2 s
+# tick and the EC calls a tick can wait behind.
+WatchdogSec=30
 # The daemon exits after 5 minutes idle, which a followed fan curve and the
 # fingerprint blink's switch hold off; D-Bus activation restarts it on
 # demand.

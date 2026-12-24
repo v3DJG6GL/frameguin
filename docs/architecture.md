@@ -228,7 +228,9 @@ speed a curve asks for and how far a tick moves toward it is
 otherwise is why every end of the daemon hands the fan back — the stop
 signal through `stop.rs`, and a daemon that was killed or crashed through
 its service's `ExecStopPost=`, which runs the binary with
-`--hand-back-fans` and no bus.
+`--hand-back-fans` and no bus. A daemon hung without exiting is killed by
+systemd's watchdog, which `daemon/src/watchdog.rs` answers from the curve's
+thread after each tick, so the same stop runs.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,
