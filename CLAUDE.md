@@ -221,9 +221,7 @@ it and the non-obvious constraints.
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
   remembers. `about.rs` is the report and the dialog that renders it,
-  `icons.rs` the icons compiled into the binary as a GResource by
-  `build.rs` and put on the display's icon theme, for what no theme is sure
-  to draw — neither Adwaita nor Breeze has a fan —
+  `icons.rs` the icons the binary carries for what no theme is sure to draw,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
   tellings open with, the toast a window or dialog shows, and the notification a
@@ -242,11 +240,9 @@ it and the non-obvious constraints.
   window holds what can be set, Hardware what the hardware is — fixed for the
   daemon's run and read once — and Readings what the hardware is doing now,
   read only while it is on screen. A new reading is a page in Readings
-  rather than a window of its own or a row in the main window. The
-  exception is the state a tab's settings act on — the charging state over
-  the charging limits, the cooling state over the fans — which heads that
-  tab in rows opening Readings on the page that says it all, since a
-  setting judged without it is set blind. A control
+  rather than a window of its own or a row in the main window, except the
+  state a tab's settings act on — charging, cooling — which heads that tab in
+  rows opening Readings: a setting judged without it is set blind. A control
   rarely needed is the exception to the first: it sits on its part's page in
   Readings, beside what it acts on, so the main window holds only what is
   set often enough to earn a place — a USB-C port's switch and the input
@@ -365,9 +361,7 @@ it and the non-obvious constraints.
   around it. The `Sink` it reports into decides the report's form: a toast
   where the window is on screen, otherwise a desktop notification for a
   refusal; a window closed to the tray is left alone and reloads its rows
-  when next shown. `apply_fan_control` answers whether its write landed,
-  and a tray write settles a hidden window's pending curve draft, the
-  later state assertion winning. Controls the tray cannot set (the touchpad, the USB-C ports, the input
+  when next shown. Controls the tray cannot set (the touchpad, the USB-C ports, the input
   deck) write inline
   in their handler — one caller needs no shared function, and giving it one
   would be ceremony. Either way a handler answers `window/widgets.rs`, or
@@ -398,33 +392,20 @@ it and the non-obvious constraints.
   same kind — so each re-reads after every write rather than capturing
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
-  works. The fans' group re-reads too: a mode the EC never took reads as
-  fans held at a speed, or following a curve, while the EC drives them. A
-  sleep makes the same claim wrong with no write and no map to re-read
-  after, so the setting is fed as well, and a fed one is left alone while
-  the combo, the slider or the question holds a choice of the user's.
-  The curve editor is the exception to the widget carrying the choice: it
-  edits a draft of its own, written only on Apply and dropped only once a
-  write lands, and while a draft the fans do not follow is pending — the
-  user's, by choosing Custom or editing — it holds the combo on Custom
-  against any reading, the marker still moving, so a refused curve leaves
-  the draft, Custom and Apply rather than losing the edit to the re-read,
-  and a declined question on a fixed 0 % returns the combo to Custom
-  while a draft is pending.
+  works. The fans' group re-reads too, a mode the EC never took reading as fans
+  held or following a curve while the EC drives them, and is fed as well, a
+  sleep moving the setting with no write. The curve editor is the exception to
+  the widget carrying the choice, with a draft of its own until a write lands.
   Everything else here would have to capture a value before the
   write or re-read after it, for a stale row that outlives nothing worse
   than the next reload.
-- Turning off what the user may miss — an LED, a USB-C port, the input
-  deck or the fans — asks first, in a dialog saying what goes with it: an
-  LED takes its warnings along, a port stays off through a restart and
-  looks broken, the deck on a Laptop 16 takes the keyboard that would undo
-  it, and a fixed duty of 0 % stops the fans. Only that duty asks: where a
-  low one stops turning a fan differs by board, temperature and fan, so no
-  threshold holds, and a curve's 0 % stretch is how it keeps the fans off,
-  so a curve and the tray never ask. The speed slider is held at the speed
-  in force while that question is open and moved to 0 only on its yes,
-  since a slider sitting at 0 behind the dialog reads as a stop already
-  written. Only the
+- Turning off what the user may miss — an LED, a USB-C port, the input deck or
+  the fans — asks first, in a dialog saying what goes with it: an LED takes
+  its warnings along, a port stays off through a restart and looks broken, the
+  deck on a Laptop 16 takes the keyboard that would undo it, and a fixed duty
+  of 0 % stops the fans. Of the fans' settings only that one asks: where a low
+  duty stops a fan differs by board, temperature and fan, and a curve's 0 %
+  stretch is how it keeps the fans off. Only the
   turning off asks, so nothing stands between the user and putting it
   back. `confirm.rs` holds the dialog and which of the questions the user
   has hidden, one record per control, since hiding the LED's says nothing
@@ -433,20 +414,17 @@ it and the non-obvious constraints.
   nothing of it, and polkit stays the authorization. Nothing checks that a
   handler asks.
 - The tray holds what gets changed on the move or several times a day — the
-  charging, the touchscreen, the fans' presets — and leaves a setting picked once and kept, such
-  as an LED's level, to the window. It offers one item per control, not
-  per value, and every item takes the same shape: a submenu over the states
+  charging, the touchscreen, the fans — and leaves a setting picked once and
+  kept, such as an LED's level, to the window. It offers one item per control,
+  not per value, and every item takes the same shape: a submenu over the states
   it offers, named after the one in force. A value dialled in from the window
   is not among them, so no row is marked, and the title spells the raw value
   instead — a menu that said nothing about a limit set from the window would
-  be worse than one naming a row it cannot mark. The fans are the exception:
-  a fan setting is switched between a few the user made rather than dialled
-  afresh, so the last fixed speed and the last curve no preset draws are
-  offered again after the presets. `tray_push` remembers each as it is
-  pushed, whichever end read or wrote it, and `recent.rs` keeps them in the
-  user's config directory beside the questions' record; a fixed stop is
-  never kept, a row that stopped the fans unasked being what the window's
-  question is there to prevent. Two-state controls go through
+  be worse than one naming a row it cannot mark. The fans are the exception: a
+  fan setting is switched between a few the user made, so the last fixed speed
+  and the last curve no preset draws are offered again after the presets, a
+  fixed stop never among them. `tray_push` remembers each, whichever end read
+  or wrote it, and `recent.rs` keeps them. Two-state controls go through
   the same shape rather than drawing a checkmark; `touchscreen_item` carries
   why. What a row sends is a *state*, never a gesture: a click saying only
   "toggle" would invert whatever
@@ -461,17 +439,14 @@ it and the non-obvious constraints.
   mirror holds nothing for a cap written without evidence as much as for
   no cap at all — a lift is always written; the charging LED's `set_enabled`
   the kernel's hold, the ports' `set_enabled` the controller's mask, the
+  thermal device's `set_fan_control` its mirror, and only for a fixed duty,
+  auto being always written since something else may have taken the fans, the
   touchscreen's `set_enabled` the pad — and on the route with no pad,
-  nothing: it skips no write at all; the thermal device's
-  `set_fan_control` its mirror, and only for a fixed duty, auto being
-  always written since something other than this daemon may have taken
-  the fans. A
+  nothing: it skips no write at all. A
   mirror is worth skipping on only where the event that invalidates it is the
-  one its lifetime ends on, which holds for the charge current limit and the
-  fixed duty, the EC handing the fans back on exactly the resume and the
-  reboot `HostAwake` ends on, and not for the touchscreen: the panel's
-  mirror catches the boot and the sleep, and a lid opening moves the panel
-  with neither, so within one waking run it is no fresher
+  one its lifetime ends on — the charge current limit's, the fixed duty's — not
+  here: the panel's mirror catches the boot and the sleep, and a lid opening
+  moves the panel with neither, so within one waking run it is no fresher
   than the client's own idea. What decides is whether a client can be stale,
   not whether the value is readable.
 - A setter that awaits between reading state and writing it holds its
@@ -614,7 +589,7 @@ the product it was read from.
   by the next ask, a write skipped as already in place included, or by the
   restore switch going off. The writes it is
   written back through are the ordinary setters, so the mirror moves with
-  it. Its one trigger is `frameguin-restore.service`, wanted by
+  it. The one trigger is `frameguin-restore.service`, wanted by
   `multi-user.target` and the sleep targets and calling `Restore` on the
   root interface — a call rather than a restart, so a daemon still up from
   before the sleep is the one told, and one activated by the call restores
