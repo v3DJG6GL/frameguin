@@ -926,15 +926,14 @@ fn help_button() -> gtk::MenuButton {
         percent_label(PERCENT_STEP),
         celsius_label(1),
     );
-    // Pango markup, a setting the app names set in bold.
-    let topics = [
+    let topics: [(&str, String); 3] = [
         (
             "Mouse",
             "Drag a point to move it. Double-click to add a point, and right-click one to \
              remove it."
                 .into(),
         ),
-        ("Keyboard", glib::markup_escape_text(&keys)),
+        ("Keyboard", keys),
         (
             "Following the Curve",
             "The fan follows the hottest of the sensors the firmware's own fan control \
@@ -969,7 +968,6 @@ fn help_button() -> gtk::MenuButton {
         topic.append(
             &gtk::Label::builder()
                 .label(body.as_str())
-                .use_markup(true)
                 .wrap(true)
                 .max_width_chars(40)
                 .xalign(0.0)
