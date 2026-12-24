@@ -86,7 +86,9 @@ fn news(failing: &mut bool, outcome: DeviceResult<()>, schedule: &Schedule) -> O
         }
         Err(e) if !*failing => {
             *failing = true;
-            Some(format!("could not blink the power LED: {e}"))
+            Some(format!(
+                "could not blink the power LED or hand it back: {e}"
+            ))
         }
         _ => None,
     }
@@ -416,7 +418,7 @@ mod tests {
         schedule.hear(reading(false));
         assert_eq!(
             look(&mut schedule, t0).as_deref(),
-            Some("could not blink the power LED: trigger: permission denied")
+            Some("could not blink the power LED or hand it back: trigger: permission denied")
         );
         assert_eq!(look(&mut schedule, t0 + PHASE), None);
         refusing.flash.store(false, Ordering::Relaxed);
