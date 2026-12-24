@@ -196,6 +196,10 @@ systemctl enable frameguin-restore.service
 systemctl reload dbus 2>/dev/null || busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig || true
 # Restart the daemon if a previous version is running; activation restarts it on demand.
 systemctl stop frameguin-daemon.service 2>/dev/null || true
+# The fingerprint blink's switch needs a daemon up, and no client may be
+# there to bring one; the call does. Asked whether or not one was running: an
+# upgrade that uninstalls first has already stopped it.
+systemctl start frameguin-restore.service 2>/dev/null || true
 
 if [ -n "$app_was_running" ] && [ -n "${SUDO_USER:-}" ]; then
     if systemd-run --machine="$SUDO_USER@.host" --user --collect \

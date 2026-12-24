@@ -3,13 +3,15 @@
 //! Owns io.github.valeronm.Frameguin on the system bus and reaches the
 //! machine through `frameguin_hardware`. Setters require the polkit
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
-//! minutes; D-Bus activation restarts it on demand.
+//! minutes, which the fingerprint blink's switch holds off; D-Bus
+//! activation restarts it on demand.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use frameguin_daemon::root;
+use frameguin_daemon::{fingerprint, root};
 use frameguin_hardware::device;
+use frameguin_hardware::device::power_led::PowerLed;
 use zbus::Connection;
 
 const IDLE_EXIT: Duration = Duration::from_mins(5);
@@ -18,6 +20,12 @@ fn main() -> zbus::Result<()> {
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();
+    let blink = detected.devices.power_led.as_ref().map(PowerLed::blink);
+    // Started whatever the switch says: it watches the switch, and listens
+    // to the reader only once it is on.
+    if let Some(blink) = &blink {
+        fingerprint::follow(blink.clone(), last_used.clone())?;
+    }
     let _conn = zbus::block_on(async move {
         let conn = Connection::system().await?;
         root::serve(&conn, last_used, detected).await?;
@@ -26,6 +34,9 @@ fn main() -> zbus::Result<()> {
     loop {
         std::thread::sleep(Duration::from_mins(1));
         if clock.lock().unwrap().elapsed() > IDLE_EXIT {
+            // The blink's switch keeps the clock fresh, so there is nothing
+            // to release unless that has failed.
+            fingerprint::release(blink.as_ref());
             return Ok(());
         }
     }
