@@ -251,11 +251,12 @@ turn, as Off does: `LedClass::flash` in `led.rs`, scheduled by
   for the same wait: a lock screen starts its verify as it locks, and
   where that verify outlives the suspend, its prompt is the one the user
   wakes to.
-- The readers are followed whether the switch is on or off, and setting
-  it wakes the blink at once, so a wait already open when it goes on
-  blinks, the same wait too where the switch went off during its run. A
-  wait whose run the cap ended stays dark through the switch, until the
-  reader stops waiting and starts again.
+- The readers are listened to from the first time the switch is on, and
+  from then on whatever it says; each one's state is read when listening
+  starts, and setting the switch wakes the blink at once, so a wait
+  already open when it goes on blinks, the same wait too where the switch
+  went off during its run. A wait whose run the cap ended stays dark
+  through the switch, until the reader stops waiting and starts again.
 - [framework-fingerprint-led-blink](https://github.com/alejandroqh/framework-fingerprint-led-blink)
   blinks the same LED from the same properties and restores `chromeos-auto`
   after every run. Run beside this daemon, it undoes Frameguin's Off at

@@ -38,9 +38,10 @@ const RETRY: Duration = Duration::from_secs(30);
 /// Drives `blink` on a thread of its own — every phase is a host command
 /// that blocks, and the bus's executor must not wait on one — and listens
 /// to fprintd from the first time the switch is seen on, stamping the idle
-/// clock while it is on so the daemon stays to blink. The readers are
-/// followed with the switch off too, so a wait already open when it goes
-/// on is blinked for at once. A failure is logged
+/// clock while it is on so the daemon stays to blink. Once listening, it
+/// follows the readers with the switch off too, and a listener reads them
+/// whole when it starts, so a wait already open when the switch goes on is
+/// blinked for at once. A failure is logged
 /// when it starts and when it ends rather than every phase.
 ///
 /// # Errors
