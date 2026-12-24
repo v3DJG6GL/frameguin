@@ -22,8 +22,8 @@ const TICK: Duration = Duration::from_secs(2);
 /// curve taken up by a new daemon runs at once, stamping the idle clock
 /// while a curve is followed so the daemon does not exit from under it. A
 /// failure is logged when it starts and when it ends rather than every
-/// tick; a tick that panics hands the fans back to the EC and the next one
-/// tries again. `watchdog` is petted after every pass, a curve followed or
+/// tick; a tick that panics hands the fans back to the EC, where they stay
+/// until the curve is set again, a restore or the next start. `watchdog` is petted after every pass, a curve followed or
 /// not and a tick failed or not, since each leaves the fans either on the
 /// curve or with the EC.
 ///
@@ -72,7 +72,9 @@ pub fn follow(
 fn tick(fans: &Fans) -> DeviceResult<()> {
     catch_unwind(AssertUnwindSafe(|| fans.tick())).unwrap_or_else(|_| {
         Err(DeviceError::Failed(match fans.hand_back() {
-            Ok(()) => "a tick panicked; the fans are back with the EC".into(),
+            Ok(()) => {
+                "a tick panicked; the fans are back with the EC until the curve is set again".into()
+            }
             Err(e) => format!("a tick panicked, and the fans could not be handed back: {e}"),
         }))
     })
@@ -117,7 +119,7 @@ mod tests {
 
     use super::{HAND_BACK_FANS, TICK, tick};
 
-    fn tick_told(refuses: fn(&FanWrite) -> bool) -> (String, Vec<FanWrite>) {
+    fn tick_told(refuses: fn(&FanWrite) -> bool) -> (String, Vec<FanWrite>, bool) {
         let vents = Arc::new(Vents::default());
         let store = Arc::new(Memory::default());
         let thermal = Thermal::new(
@@ -132,29 +134,35 @@ mod tests {
         ready(thermal.set_fan_curve(Some(FanCurve { points }))).unwrap();
         vents.fan_writes();
         *vents.refuses.lock().unwrap() = refuses;
-        let Err(DeviceError::Failed(told)) = tick(&thermal.fans().unwrap()) else {
+        let fans = thermal.fans().unwrap();
+        let Err(DeviceError::Failed(told)) = tick(&fans) else {
             panic!("the tick did not fail");
         };
-        (told, vents.fan_writes())
+        (told, vents.fan_writes(), fans.curve_active())
     }
 
     #[test]
-    fn a_tick_that_panics_hands_the_fans_back() {
-        let (told, writes) = tick_told(|write| match write {
+    fn a_tick_that_panics_hands_the_fans_back_and_ticks_no_more() {
+        let (told, writes, active) = tick_told(|write| match write {
             FanWrite::Rpm(..) => panic!("a write inside framework_lib"),
             FanWrite::Auto(_) => false,
         });
         assert_eq!(writes, [FanWrite::Auto(0)]);
-        assert_eq!(told, "a tick panicked; the fans are back with the EC");
+        assert!(!active);
+        assert_eq!(
+            told,
+            "a tick panicked; the fans are back with the EC until the curve is set again"
+        );
     }
 
     #[test]
     fn a_hand_back_refused_after_a_panic_is_told_as_refused() {
-        let (told, writes) = tick_told(|write| match write {
+        let (told, writes, active) = tick_told(|write| match write {
             FanWrite::Rpm(..) => panic!("a write inside framework_lib"),
             FanWrite::Auto(_) => true,
         });
         assert_eq!(writes, []);
+        assert!(active);
         assert!(told.contains("could not be handed back"), "{told}");
     }
 

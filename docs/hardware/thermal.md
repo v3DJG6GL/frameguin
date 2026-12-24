@@ -246,7 +246,10 @@ pick different sensors.
 - With no sensor that counts reading, the fan goes back to the EC's logic
   until one reads, the EC's ramp being safer than a speed held blind. A
   tick the EC refuses hands every fan back too, and the next one tries
-  again.
+  again. A tick that panics hands them back and no tick follows until the
+  curve is set again, a `Restore` or the daemon's next start, so a panic
+  that comes back every pass neither repeats in the journal every two
+  seconds nor swings the fan between the curve and the EC.
 - The daemon writes every fan every two seconds while a curve is followed.
 
 ### Handing the fan back

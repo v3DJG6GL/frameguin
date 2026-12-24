@@ -235,6 +235,9 @@ struct Following {
     stepper: CurveStepper,
     /// Until when a tick leaves the fans to the EC, set for a sleep.
     paused_until: Option<Instant>,
+    /// Handed back for a tick that panicked: a panic that comes back every
+    /// pass would otherwise hand the fans over and back every tick.
+    stalled: bool,
 }
 
 impl Following {
@@ -243,6 +246,7 @@ impl Following {
             curve,
             stepper: CurveStepper::default(),
             paused_until: None,
+            stalled: false,
         }
     }
 }
@@ -283,7 +287,10 @@ impl Fans {
     }
 
     pub fn curve_active(&self) -> bool {
-        self.held().following.is_some()
+        self.held()
+            .following
+            .as_ref()
+            .is_some_and(|following| !following.stalled)
     }
 
     /// One step along the curve, where one is followed. Every fan is written
@@ -296,7 +303,11 @@ impl Fans {
     fn tick_at(&self, now: Instant) -> DeviceResult<()> {
         let mut held = self.held();
         match held.following.as_mut() {
-            Some(following) if following.paused_until.is_some_and(|until| now < until) => Ok(()),
+            Some(following)
+                if following.stalled || following.paused_until.is_some_and(|until| now < until) =>
+            {
+                Ok(())
+            }
             Some(following) => {
                 following.paused_until = None;
                 self.0.follow_or_hand_back(following)
@@ -326,10 +337,16 @@ impl Fans {
     }
 
     /// Takes a paused curve's fans back at once, for the way up from a
-    /// sleep.
+    /// sleep, and a stalled one from the next tick, which catches a panic
+    /// that comes back.
     pub fn resume(&self) -> DeviceResult<()> {
         let mut held = self.held();
         match held.following.as_mut() {
+            Some(following) if following.stalled => {
+                following.stalled = false;
+                following.paused_until = None;
+                Ok(())
+            }
             Some(following) if following.paused_until.is_some() => {
                 following.paused_until = None;
                 self.0.follow_or_hand_back(following)
@@ -350,15 +367,20 @@ impl Fans {
         Ok(())
     }
 
-    /// Hands a followed curve's fans back to the EC for now, keeping the
-    /// curve: for a tick that failed in a way nothing here could report.
+    /// Hands a followed curve's fans back to the EC, keeping the curve but
+    /// ticking it no more until it is set again or [`Fans::resume`]: for a
+    /// tick that failed in a way nothing here could report. A hand-back the
+    /// EC refuses leaves the curve ticking, its last speed being held
+    /// otherwise.
     pub fn hand_back(&self) -> DeviceResult<()> {
         let mut held = self.held();
         let Some(following) = held.following.as_mut() else {
             return Ok(());
         };
         following.stepper.reset();
-        self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))
+        self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))?;
+        following.stalled = true;
+        Ok(())
     }
 
     fn held(&self) -> MutexGuard<'_, Driving> {
@@ -385,6 +407,7 @@ impl Fans {
         }
         if let Some(following) = held.following.as_mut().filter(|f| f.curve == curve) {
             following.paused_until = None;
+            following.stalled = false;
             return Ok(());
         }
         let before = (driver.followed.current(), driver.curve.current());
@@ -1416,6 +1439,43 @@ mod tests {
         assert_eq!(rig.ec.fan_writes(), []);
         fans.tick_at(now).unwrap();
         assert_eq!(rig.ec.fan_writes().len(), 1);
+    }
+
+    #[test]
+    fn a_curve_handed_back_ticks_no_more_until_it_is_set_again_or_resumed() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        let step = FanWrite::Rpm(0, rpm_at(&ramp(), READ_CELSIUS));
+        rig.ec.fan_writes();
+        fans.hand_back().unwrap();
+        fans.tick().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(!ready(thermal.fan_curve()).unwrap().following);
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        fans.tick().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [step]);
+        fans.hand_back().unwrap();
+        fans.resume().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        fans.tick().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [step]);
+    }
+
+    #[test]
+    fn a_curve_whose_hand_back_the_ec_refuses_keeps_ticking() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        rig.refuse(|write| matches!(write, FanWrite::Auto(_)));
+        rig.ec.fan_writes();
+        assert!(fans.hand_back().is_err());
+        fans.tick().unwrap();
+        let step = FanWrite::Rpm(0, rpm_at(&ramp(), READ_CELSIUS));
+        assert_eq!(rig.ec.fan_writes(), [step]);
+        assert!(fans.curve_active());
     }
 
     #[test]
