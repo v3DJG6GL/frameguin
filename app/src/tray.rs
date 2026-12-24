@@ -6,7 +6,10 @@
 
 use std::rc::Rc;
 
-use frameguin_contract::{BatteryFeature, BatteryState, ChargeCurrentLimit, PortState};
+use frameguin_contract::{
+    BatteryFeature, BatteryState, ChargeCurrentLimit, CurveSetting, FanCurve, PortState,
+    ThermalFeature,
+};
 use frameguin_model::control::Controls;
 use frameguin_model::control::battery::ChargeSpeeds;
 use frameguin_model::port::Placement;
@@ -14,11 +17,13 @@ use frameguin_modelview::battery::{
     ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
     reading::{battery_summary, percent_label},
 };
+use frameguin_modelview::fan::{FanMenu, FanPick, UNLISTED_CURVE, shift_label};
 use frameguin_modelview::ports::supply_summary;
 use frameguin_modelview::touchscreen::{state_at, state_labels, state_row};
 use frameguin_wire::Bus;
 
 use crate::daemon::Daemon;
+use crate::recent;
 use crate::{APP_ID, APP_NAME};
 
 pub(crate) enum TrayEvent {
@@ -46,6 +51,13 @@ pub(crate) enum TrayEvent {
     /// and a suspend moves it — so "off" has to still mean off when it
     /// arrives, rather than inverting whatever the app believes by then.
     SetTouchscreen(bool),
+    /// A start preset, sent while the EC runs the fan.
+    SetFanStart(i16),
+    /// A curve carried whole rather than as its row, which the app would
+    /// resolve against a menu since redrawn. It changes the curve a curve
+    /// already runs the fan along and never turns one on: the switch stays in
+    /// the window, behind its question.
+    SetFanCurve(FanCurve),
     Quit,
 }
 
@@ -132,7 +144,7 @@ impl ksni::Tray for TrayIcon {
     /// have been.
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
-        let groups: [Vec<ksni::MenuItem<Self>>; 4] = [
+        let groups: [Vec<ksni::MenuItem<Self>>; 5] = [
             vec![
                 StandardItem {
                     label: "Open".into(),
@@ -152,6 +164,7 @@ impl ksni::Tray for TrayIcon {
             .into_iter()
             .flatten()
             .collect(),
+            self.fan_item().into_iter().collect(),
             self.touchscreen_item().into_iter().collect(),
             vec![
                 StandardItem {
@@ -364,6 +377,58 @@ impl TrayIcon {
     }
 }
 
+impl TrayIcon {
+    /// Follows the switch: the start presets while the EC runs the fan, the
+    /// shapes and the user's own curve while a curve does. A start or a curve
+    /// on no row is named in the title instead. Gated on the board offering
+    /// the start, and on a reading of whichever is in force.
+    fn fan_item(&self) -> Option<ksni::MenuItem<Self>> {
+        let offered = self.values.fans_offered?;
+        if !offered.start {
+            return None;
+        }
+        let setting = if offered.curve {
+            Some(self.values.fan_curve.as_ref()?)
+        } else {
+            None
+        };
+        let following = setting.is_some_and(|setting| setting.following);
+        let own = self.values.fans_own.clone();
+        let menu = FanMenu::new(following, own.as_ref());
+        let (selected, unlisted) = match setting.and_then(|setting| setting.curve.clone()) {
+            Some(curve) if following => (
+                menu.row(&FanPick::Curve(curve)),
+                Some(UNLISTED_CURVE.to_owned()),
+            ),
+            _ => {
+                let shift = self.values.fan_shift?;
+                (
+                    shift.and_then(|degrees| menu.row(&FanPick::Start(degrees))),
+                    shift.map(shift_label),
+                )
+            }
+        };
+        Some(radio_submenu(
+            menu.title(),
+            selected,
+            unlisted.as_deref(),
+            menu.labels(),
+            move |tray, row| match menu.at(row) {
+                Some(FanPick::Start(degrees)) => tray.send(TrayEvent::SetFanStart(degrees)),
+                Some(FanPick::Curve(curve)) => tray.send(TrayEvent::SetFanCurve(curve)),
+                None => {}
+            },
+        ))
+    }
+}
+
+/// Which of the fan's settings the board offers.
+#[derive(Clone, Copy)]
+pub(crate) struct FansOffered {
+    start: bool,
+    curve: bool,
+}
+
 /// What a caller knows about the tray's state. A field left None is one this
 /// caller cannot speak for, and the menu keeps what it already holds — a
 /// write speaks for its own value and nothing else, and the capacity the
@@ -392,6 +457,18 @@ pub(crate) struct TrayValues {
     pub(crate) touchscreen: Option<bool>,
     /// Whether the icon is the full-color one, which only Preferences moves.
     pub(crate) colored_icon: Option<bool>,
+    /// Pushed in with the detected controls.
+    pub(crate) fans_offered: Option<FansOffered>,
+    /// The start's shift, itself None where the sensors' starts disagree.
+    #[allow(
+        clippy::option_option,
+        reason = "a start not read apart from one no single shift gives"
+    )]
+    pub(crate) fan_shift: Option<Option<i16>>,
+    pub(crate) fan_curve: Option<CurveSetting>,
+    /// Filled by [`tray_push`] alone, from whatever curve setting a caller
+    /// pushes.
+    fans_own: Option<FanCurve>,
 }
 
 impl TrayValues {
@@ -408,6 +485,10 @@ impl TrayValues {
             charge_current_limit,
             touchscreen,
             colored_icon,
+            fans_offered,
+            fan_shift,
+            fan_curve,
+            fans_own,
         } = self;
         battery.is_none()
             && battery_features.is_none()
@@ -418,6 +499,10 @@ impl TrayValues {
             && charge_current_limit.is_none()
             && touchscreen.is_none()
             && colored_icon.is_none()
+            && fans_offered.is_none()
+            && fan_shift.is_none()
+            && fan_curve.is_none()
+            && fans_own.is_none()
     }
 
     fn merge(&mut self, incoming: Self) {
@@ -431,6 +516,10 @@ impl TrayValues {
             charge_current_limit,
             touchscreen,
             colored_icon,
+            fans_offered,
+            fan_shift,
+            fan_curve,
+            fans_own,
         } = incoming;
         self.battery = battery.or(self.battery);
         self.battery_features = battery_features.or(self.battery_features.take());
@@ -441,6 +530,10 @@ impl TrayValues {
         self.charge_current_limit = charge_current_limit.or(self.charge_current_limit);
         self.touchscreen = touchscreen.or(self.touchscreen);
         self.colored_icon = colored_icon.or(self.colored_icon);
+        self.fans_offered = fans_offered.or(self.fans_offered);
+        self.fan_shift = fan_shift.or(self.fan_shift);
+        self.fan_curve = fan_curve.or(self.fan_curve.take());
+        self.fans_own = fans_own.or(self.fans_own.take());
     }
 
     /// What the board offers: what each detected control has to say about
@@ -452,6 +545,16 @@ impl TrayValues {
                 .as_ref()
                 .map(|battery| battery.features().to_vec()),
             placement: controls.ports.as_ref().map(|ports| ports.placement()),
+            fans_offered: Some(FansOffered {
+                start: controls
+                    .thermal
+                    .as_ref()
+                    .is_some_and(|thermal| thermal.has(ThermalFeature::FanStart)),
+                curve: controls
+                    .thermal
+                    .as_ref()
+                    .is_some_and(|thermal| thermal.has(ThermalFeature::FanCurve)),
+            }),
             ..Self::default()
         }
     }
@@ -466,6 +569,20 @@ impl TrayValues {
     pub(crate) fn charge_speed(limit: ChargeCurrentLimit) -> Self {
         Self {
             charge_current_limit: Some(limit),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fan_shift(shift: Option<i16>) -> Self {
+        Self {
+            fan_shift: Some(shift),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fan_curve(setting: CurveSetting) -> Self {
+        Self {
+            fan_curve: Some(setting),
             ..Self::default()
         }
     }
@@ -488,8 +605,13 @@ impl TrayValues {
 /// The tray-push protocol, owned in one place: the window's `Ui`, the write
 /// sinks and the tray-only startup path all come through here. Everything a
 /// caller knows travels in one `update`, because each one blocks on the tray's
-/// thread and makes it rebuild and re-signal the whole menu.
-pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, values: TrayValues) {
+/// thread and makes it rebuild and re-signal the whole menu. A curve
+/// setting pushed may hold the curve the menu offers again under Custom, so
+/// it is remembered here, where no caller can skip it.
+pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, mut values: TrayValues) {
+    if let Some(setting) = &values.fan_curve {
+        values.fans_own = recent::remember(setting);
+    }
     if values.is_empty() {
         return;
     }
@@ -534,13 +656,100 @@ pub(crate) async fn refresh_tray(handle: &ksni::blocking::Handle<TrayIcon>, daem
     if let Some(touchscreen) = &controls.touchscreen {
         values.touchscreen = touchscreen.read().await.ok();
     }
+    if let Some(thermal) = &controls.thermal {
+        if thermal.has(ThermalFeature::FanStart) {
+            values.fan_shift = thermal.fan_shift().await.ok();
+        }
+        if thermal.has(ThermalFeature::FanCurve) {
+            values.fan_curve = thermal.fan_curve().await.ok();
+        }
+    }
     tray_push(handle, values);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TrayValues, icon_name};
+    use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
+    use frameguin_modelview::fan::ShapeRows;
+
+    use super::{FansOffered, TrayIcon, TrayValues, icon_name};
     use crate::APP_ID;
+
+    fn tray(curve_offered: bool, shift: Option<i16>, setting: Option<CurveSetting>) -> TrayIcon {
+        let (tx, _rx) = async_channel::unbounded();
+        let mut tray = TrayIcon::new(tx, false);
+        tray.values.fans_offered = Some(FansOffered {
+            start: true,
+            curve: curve_offered,
+        });
+        tray.values.fan_shift = Some(shift);
+        tray.values.fan_curve = setting;
+        tray
+    }
+
+    fn following(curve: FanCurve) -> Option<CurveSetting> {
+        Some(CurveSetting {
+            following: true,
+            curve: Some(curve),
+        })
+    }
+
+    fn own() -> FanCurve {
+        FanCurve {
+            points: [(40, 0), (41, 30), (80, 100)]
+                .into_iter()
+                .map(|(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        }
+    }
+
+    fn fan_menu(tray: &TrayIcon) -> Option<(String, Vec<String>)> {
+        let ksni::MenuItem::SubMenu(submenu) = tray.fan_item()? else {
+            return None;
+        };
+        let Some(ksni::MenuItem::RadioGroup(group)) = submenu.submenu.first() else {
+            return None;
+        };
+        let rows = group.options.iter().map(|row| row.label.clone()).collect();
+        Some((submenu.label, rows))
+    }
+
+    #[test]
+    fn the_fan_menu_offers_the_starts_while_the_switch_is_off() {
+        let off = CurveSetting {
+            following: false,
+            curve: Some(own()),
+        };
+        let (title, rows) = fan_menu(&tray(true, Some(0), Some(off))).unwrap();
+        assert_eq!(title, "Fan start (Factory)");
+        assert_eq!(rows, ["Quieter", "Factory", "Cooler"]);
+        let (title, _) = fan_menu(&tray(false, Some(3), None)).unwrap();
+        assert_eq!(title, "Fan start (3 °C later)");
+    }
+
+    #[test]
+    fn the_fan_menu_offers_the_shapes_while_a_curve_runs_the_fan() {
+        let (title, rows) = fan_menu(&tray(true, Some(0), following(ShapeRows::first()))).unwrap();
+        assert_eq!(title, "Fan curve (Balanced)");
+        assert_eq!(rows, ["Quiet", "Balanced", "Performance"]);
+    }
+
+    #[test]
+    fn the_fan_menu_offers_the_users_own_curve_once_it_has_one() {
+        let mut tray = tray(true, Some(0), following(own()));
+        let (title, rows) = fan_menu(&tray).unwrap();
+        assert_eq!(title, "Fan curve (Custom)");
+        assert_eq!(rows.len(), 3);
+        tray.values.fans_own = Some(own());
+        let (title, rows) = fan_menu(&tray).unwrap();
+        assert_eq!(title, "Fan curve (Custom)");
+        assert_eq!(rows, ["Quiet", "Balanced", "Performance", "Custom"]);
+    }
+
+    #[test]
+    fn the_fan_menu_waits_on_a_reading_of_the_switch() {
+        assert!(fan_menu(&tray(true, Some(0), None)).is_none());
+    }
 
     #[test]
     fn each_icon_is_named_apart_from_the_other() {

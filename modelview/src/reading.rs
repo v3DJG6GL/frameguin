@@ -20,6 +20,7 @@ pub fn attempt(extra: Extra) -> &'static str {
         Extra::FanDuty => "Reading the fan duty",
         Extra::Throttle => "Reading the throttle status",
         Extra::ChargeLimiter => "Reading the charge rate's limit",
+        Extra::FanCurve => "Reading the fan curve",
     }
 }
 
@@ -27,7 +28,7 @@ pub fn attempt(extra: Extra) -> &'static str {
 mod tests {
     use frameguin_model::reading::Extra::{
         Battery, ChargeLimit, ChargeLimiter, ChargingLedSide, Chassis, Condition, Deck, Extender,
-        FanDuty, Ports, PrivacySwitches, Thermal, Thresholds, Throttle, Usb,
+        FanCurve, FanDuty, Ports, PrivacySwitches, Thermal, Thresholds, Throttle, Usb,
     };
 
     use super::attempt;
@@ -48,6 +49,7 @@ mod tests {
             Thermal,
             Thresholds,
             FanDuty,
+            FanCurve,
             Throttle,
             ChargeLimiter,
         ] {

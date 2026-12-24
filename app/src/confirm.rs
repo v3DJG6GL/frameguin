@@ -1,5 +1,6 @@
 //! The question asked before something is turned off whose loss the user may
-//! not expect, and which of those questions the user has hidden.
+//! not expect — the firmware's own fan logic among them — and which of those
+//! questions the user has hidden.
 
 use std::cell::RefCell;
 use std::io;
@@ -21,6 +22,8 @@ pub(crate) enum TurnOff {
     ChargingLed,
     Port,
     Deck(Option<DeckLoad>),
+    /// The firmware's fan logic, which a Frameguin fan curve takes over from.
+    FirmwareFan,
 }
 
 impl TurnOff {
@@ -30,6 +33,7 @@ impl TurnOff {
             Self::ChargingLed => "charging-led",
             Self::Port => "port",
             Self::Deck(_) => "deck",
+            Self::FirmwareFan => "fan-curve",
         }
     }
 
@@ -39,6 +43,14 @@ impl TurnOff {
             Self::ChargingLed => "Turn the Charging LED Off?",
             Self::Port => "Turn This Port Off?",
             Self::Deck(_) => "Turn the Input Deck Off?",
+            Self::FirmwareFan => "Use a Frameguin Fan Curve?",
+        }
+    }
+
+    fn response(self) -> &'static str {
+        match self {
+            Self::FirmwareFan => "_Use Curve",
+            Self::PowerLed | Self::ChargingLed | Self::Port | Self::Deck(_) => "_Turn Off",
         }
     }
 
@@ -53,6 +65,11 @@ impl TurnOff {
                  a restart, until you turn it back on here."
             }
             Self::Deck(load) => force_off_warning(load),
+            Self::FirmwareFan => {
+                "The firmware stops adjusting the fan, and Frameguin sets its speed instead. If \
+                 Frameguin stops working, the fan may stay at its last speed. A curve that is \
+                 too low can make the laptop slow down or switch itself off."
+            }
         }
     }
 }
@@ -88,7 +105,7 @@ impl Confirmations {
             return true;
         }
         let dialog = adw::AlertDialog::new(Some(what.heading()), Some(what.warning()));
-        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, "_Turn Off")]);
+        dialog.add_responses(&[(CANCEL, "_Cancel"), (TURN_OFF, what.response())]);
         dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some(CANCEL));
         dialog.set_close_response(CANCEL);
@@ -183,6 +200,7 @@ mod tests {
         assert!(!next.hidden(TurnOff::PowerLed));
         assert!(!next.hidden(TurnOff::Port));
         assert!(!next.hidden(TurnOff::Deck(None)));
+        assert!(!next.hidden(TurnOff::FirmwareFan));
     }
 
     #[test]

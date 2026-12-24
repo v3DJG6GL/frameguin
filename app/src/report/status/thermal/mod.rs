@@ -20,7 +20,7 @@ use frameguin_wire::Bus;
 use gtk4 as gtk;
 
 use super::track::{TrackRow, legend};
-use super::{Section, Sidebar};
+use super::{Answer, Section, Sidebar, Target};
 use crate::reading::{Feed, show_while_mapped};
 use crate::report::{described_value, value_row};
 
@@ -99,6 +99,8 @@ pub(super) fn add(
         (requested, forced)
     });
     let row = sidebar.add(section, "Temperatures", &page);
+    let answering = row.clone();
+    sidebar.answer(move |target| (target == Target::Temperatures).then(|| Answer::row(&answering)));
 
     let summary = Request::THERMAL.with(Request::THROTTLE);
     let summarized = layout.clone();

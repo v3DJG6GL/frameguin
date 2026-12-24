@@ -12,7 +12,7 @@
 
 pub(crate) mod battery;
 mod charging_led;
-mod fan;
+pub(crate) mod fans;
 mod fill;
 pub(crate) mod power_led;
 mod preferences;
@@ -37,6 +37,7 @@ use gtk4::gio;
 use crate::confirm::{Confirmations, TurnOff};
 use crate::daemon::Daemon;
 use crate::failure::{self, Notifier};
+use crate::icons;
 use crate::reading::Feed;
 use crate::report::{parts, status};
 use crate::settings::Settings;
@@ -59,7 +60,7 @@ pub(crate) struct Ui {
     battery: battery::Group,
     power_led: power_led::Group,
     charging_led: charging_led::Group,
-    fan: fan::Group,
+    fans: fans::Group,
     touchpad: touchpad::Group,
     touchscreen: touchscreen::Group,
     preferences: preferences::Group,
@@ -101,7 +102,8 @@ impl Ui {
             .gate(controls.battery.as_ref(), controls.ports.as_ref());
         self.power_led.gate(controls.power_led.as_ref());
         self.charging_led.gate(controls.charging_led.as_ref());
-        self.fan.gate(controls.thermal.as_ref());
+        self.fans
+            .gate(controls.thermal.as_ref(), controls.board.platform());
         self.touchpad.gate(controls.touchpad.as_ref());
         self.touchscreen.gate(controls.touchscreen.as_ref());
         let mut shown = 0;
@@ -152,6 +154,12 @@ impl Ui {
     fn watch(self: &Rc<Self>) {
         self.battery.watch(self);
         self.charging_led.watch(self);
+        self.fans.watch(self);
+    }
+
+    /// Settles a fan curve the tray wrote while the window was off screen.
+    pub(crate) fn fans_superseded(&self) {
+        self.fans.superseded();
     }
 
     /// Re-reads every tab's controls and moves the widgets to match, pushing
@@ -191,9 +199,8 @@ impl Ui {
         match group {
             TabGroup::Battery => self.battery.has_fed_rows(),
             TabGroup::ChargingLed => self.charging_led.has_fed_rows(),
-            TabGroup::Fan | TabGroup::PowerLed | TabGroup::Touchpad | TabGroup::Touchscreen => {
-                false
-            }
+            TabGroup::Fan => self.fans.has_fed_rows(),
+            TabGroup::PowerLed | TabGroup::Touchpad | TabGroup::Touchscreen => false,
         }
     }
 
@@ -216,7 +223,7 @@ impl Ui {
             }
             TabGroup::Fan => {
                 if let Some(thermal) = &controls.thermal {
-                    self.fan.load(self, thermal).await;
+                    self.fans.load(self, thermal, values).await;
                 }
             }
             TabGroup::Touchpad => {
@@ -271,7 +278,7 @@ impl Ui {
             self.charging_led.connect(self, charging_led);
         }
         if let Some(thermal) = &controls.thermal {
-            self.fan.connect(self, thermal);
+            self.fans.connect(self, thermal);
         }
         if let Some(touchpad) = &controls.touchpad {
             self.touchpad.connect(self, touchpad);
@@ -332,6 +339,7 @@ struct Tab {
 #[derive(Clone, Copy)]
 pub(super) enum TabKind {
     Power,
+    Fans,
     Input,
     Lights,
 }
@@ -348,13 +356,14 @@ enum TabGroup {
 
 impl TabKind {
     /// In the order the switcher shows them.
-    const ALL: [Self; 3] = [Self::Power, Self::Input, Self::Lights];
+    const ALL: [Self; 4] = [Self::Power, Self::Fans, Self::Input, Self::Lights];
 
     /// The one list of what a tab holds, which both building the tab and
     /// loading it read.
     const fn members(self) -> &'static [TabGroup] {
         match self {
-            Self::Power => &[TabGroup::Battery, TabGroup::Fan],
+            Self::Power => &[TabGroup::Battery],
+            Self::Fans => &[TabGroup::Fan],
             Self::Input => &[TabGroup::Touchpad, TabGroup::Touchscreen],
             Self::Lights => &[TabGroup::PowerLed, TabGroup::ChargingLed],
         }
@@ -363,6 +372,7 @@ impl TabKind {
     const fn title(self) -> &'static str {
         match self {
             Self::Power => "Power",
+            Self::Fans => "Fans",
             Self::Input => "Input",
             Self::Lights => "Lights",
         }
@@ -371,6 +381,7 @@ impl TabKind {
     const fn icon(self) -> &'static str {
         match self {
             Self::Power => "battery-symbolic",
+            Self::Fans => icons::FAN,
             Self::Input => "input-touchpad-symbolic",
             Self::Lights => "display-brightness-symbolic",
         }
@@ -433,13 +444,14 @@ pub(crate) fn build_window(
     let touchscreen = touchscreen::Group::build();
     let power_led = power_led::Group::build();
     let charging_led = charging_led::Group::build();
-    let fan = fan::Group::build();
+    let guard = Guard::default();
+    let fans = fans::Group::build(&guard);
     let stack = adw::ViewStack::new();
     let widgets_for = |group| match group {
         TabGroup::Battery => vec![battery.state.clone(), battery.limits.clone()],
         TabGroup::PowerLed => vec![power_led.widget.clone()],
         TabGroup::ChargingLed => vec![charging_led.widget.clone()],
-        TabGroup::Fan => vec![fan.widget.clone()],
+        TabGroup::Fan => vec![fans.state.clone(), fans.widget.clone()],
         TabGroup::Touchpad => vec![touchpad.widget.clone()],
         TabGroup::Touchscreen => vec![touchscreen.widget.clone()],
     };
@@ -481,7 +493,7 @@ pub(crate) fn build_window(
     // button and a minimize, maximize and close button.
     let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
-        535.0,
+        658.0,
         adw::LengthUnit::Sp,
     ));
     window.add_breakpoint(narrow.clone());
@@ -492,7 +504,7 @@ pub(crate) fn build_window(
 
     let ui = Rc::new(Ui {
         toasts,
-        guard: Guard::default(),
+        guard,
         header,
         title,
         switcher,
@@ -504,7 +516,7 @@ pub(crate) fn build_window(
         battery,
         power_led,
         charging_led,
-        fan,
+        fans,
         touchpad,
         touchscreen,
         preferences,

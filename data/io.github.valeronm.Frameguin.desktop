@@ -5,5 +5,5 @@ Comment=Hardware settings and readings for Framework laptops
 Exec=frameguin
 Icon=io.github.valeronm.Frameguin
 Categories=Settings;HardwareSettings;
-Keywords=Framework;battery;charge;current;rate;power;button;fingerprint;led;touchpad;haptic;touchscreen;touch;display;laptop;
+Keywords=Framework;battery;charge;current;rate;power;button;fingerprint;led;touchpad;haptic;touchscreen;touch;display;fan;cooling;laptop;
 Terminal=false

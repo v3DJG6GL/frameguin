@@ -14,9 +14,9 @@
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, ChargeFlow,
     ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide, ChassisControl,
-    ChassisFeature, ChassisState, DeckState, DeviceError, DeviceResult, ExtenderState, FanDuty,
-    PortState, PortsControl, PrivacyState, PrivacySwitchesControl, ThermalControl, ThermalFeature,
-    ThermalState, Thresholds, Throttle, UsbControl,
+    ChassisFeature, ChassisState, CurveSetting, DeckState, DeviceError, DeviceResult,
+    ExtenderState, FanDuty, PortState, PortsControl, PrivacyState, PrivacySwitchesControl,
+    ThermalControl, ThermalFeature, ThermalState, Thresholds, Throttle, UsbControl,
 };
 
 use crate::control::Controls;
@@ -67,6 +67,8 @@ impl Request {
     /// I2C transfers to the charger and the pack's gauge, only while the pack
     /// charges.
     pub const CHARGE_LIMITER: Self = Self(1 << 13);
+    /// No host command: the daemon answers whether its curve runs the fan.
+    pub const FAN_CURVE: Self = Self(1 << 14);
 
     /// Every extra either asks for.
     #[must_use]
@@ -117,6 +119,7 @@ pub struct Reading {
     pub thresholds: Option<Vec<Thresholds>>,
     pub fan_duties: Option<Vec<FanDuty>>,
     pub throttle: Option<Throttle>,
+    pub fan_curve: Option<CurveSetting>,
 }
 
 impl Reading {
@@ -147,6 +150,7 @@ pub enum Extra {
     FanDuty,
     Throttle,
     ChargeLimiter,
+    FanCurve,
 }
 
 impl Extra {
@@ -171,6 +175,7 @@ impl Extra {
             Self::FanDuty => request.contains(Request::FAN_DUTY),
             Self::Throttle => request.contains(Request::THROTTLE),
             Self::ChargeLimiter => request.contains(Request::CHARGE_LIMITER),
+            Self::FanCurve => request.contains(Request::FAN_CURVE),
         }
     }
 }
@@ -292,6 +297,7 @@ async fn thermal_column<C: ThermalControl>(
     Option<Vec<Thresholds>>,
     Option<Vec<FanDuty>>,
     Option<Throttle>,
+    Option<CurveSetting>,
 ) {
     let thermal_control = controls.thermal.as_ref();
     let thermal = extras
@@ -321,7 +327,15 @@ async fn thermal_column<C: ThermalControl>(
                 .map(|t| t.throttle()),
         )
         .await;
-    (thermal, thresholds, fan_duties, throttle)
+    let fan_curve = extras
+        .read(
+            Extra::FanCurve,
+            thermal_control
+                .filter(|t| t.has(ThermalFeature::FanCurve))
+                .map(|t| t.fan_curve()),
+        )
+        .await;
+    (thermal, thresholds, fan_duties, throttle, fan_curve)
 }
 
 /// Reads what `request` asks for, and hands back the extras that failed. A
@@ -370,7 +384,8 @@ where
                 .map(|l| l.side()),
         )
         .await;
-    let (thermal, thresholds, fan_duties, throttle) = thermal_column(&mut extras, controls).await;
+    let (thermal, thresholds, fan_duties, throttle, fan_curve) =
+        thermal_column(&mut extras, controls).await;
     let reading = Reading {
         info,
         condition,
@@ -386,6 +401,7 @@ where
         thresholds,
         fan_duties,
         throttle,
+        fan_curve,
     };
     (reading, extras.failures)
 }
@@ -424,6 +440,7 @@ mod tests {
             Request::FAN_DUTY,
             Request::THROTTLE,
             Request::CHARGE_LIMITER,
+            Request::FAN_CURVE,
         ];
         assert_eq!(empty.with(empty), empty);
         for request in requests {
@@ -448,7 +465,8 @@ mod tests {
             .with(Request::THERMAL)
             .with(Request::FAN_DUTY)
             .with(Request::THROTTLE)
-            .with(Request::CHARGE_LIMITER);
+            .with(Request::CHARGE_LIMITER)
+            .with(Request::FAN_CURVE);
         let both = left.with(right);
         assert_eq!(right.with(left), both);
         assert!(both.contains(left));
@@ -594,6 +612,25 @@ mod tests {
         let (reading, _) = ready(read(&controls, Request::FAN_DUTY));
         assert_eq!(reading.fan_duties.unwrap()[0].percent, 45);
         assert!(reading.thermal.is_none());
+    }
+
+    #[test]
+    fn whether_a_curve_runs_the_fan_arrives_when_asked() {
+        let (machine, controls) = detected();
+        machine.fan_curve.borrow_mut().following = true;
+        let (reading, _) = ready(read(&controls, Request::FAN_CURVE));
+        assert!(reading.fan_curve.unwrap().following);
+        assert!(reading.thermal.is_none());
+    }
+
+    #[test]
+    fn a_fan_no_curve_can_run_is_not_asked_who_runs_it() {
+        let machine = Machine::new();
+        machine.fan_curve_offered.set(false);
+        let controls = ready(Controls::detect(&machine)).unwrap();
+        let (reading, failures) = ready(read(&controls, Request::FAN_CURVE));
+        assert!(reading.fan_curve.is_none());
+        assert!(failures.is_empty());
     }
 
     #[test]

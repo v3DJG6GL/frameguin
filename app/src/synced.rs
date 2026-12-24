@@ -21,10 +21,11 @@ struct State {
 }
 
 impl Guard {
+    /// A sync inside another leaves the outer one guarded to its end.
     pub(crate) fn sync(&self, update: impl FnOnce()) {
-        self.0.syncing.set(true);
+        let outer = self.0.syncing.replace(true);
         update();
-        self.0.syncing.set(false);
+        self.0.syncing.set(outer);
     }
 
     /// Moves `widget` to match a reading, unless a dialog is asking about it:

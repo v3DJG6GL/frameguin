@@ -8,11 +8,13 @@ mod autostart;
 mod confirm;
 mod daemon;
 mod failure;
+mod icons;
 mod kwin;
 mod layers;
 mod mapped;
 mod raise;
 mod reading;
+mod recent;
 mod report;
 mod settings;
 mod synced;
@@ -24,6 +26,7 @@ use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use frameguin_contract::FanCurve;
 use frameguin_modelview::rows::Custom;
 use gtk4::gio;
 use gtk4::glib;
@@ -99,6 +102,10 @@ impl AppState {
         if let Some(keeper) = keeper.filter(|_| raise::will_map(window, answer)) {
             keeper.prepare(from_icon).await;
         }
+    }
+
+    fn built_ui(&self) -> Option<Rc<Ui>> {
+        self.window.borrow().as_ref().map(|(_, ui)| ui.clone())
     }
 
     fn shown_ui(&self) -> Option<Rc<Ui>> {
@@ -195,6 +202,15 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                         window::touchscreen::apply(sink, control, enabled).await;
                     }
                 }
+                TrayEvent::SetFanStart(degrees) => {
+                    if let Ok(controls) = state.daemon.controls().await
+                        && let Some(control) = &controls.thermal
+                    {
+                        window::fans::apply_fan_shift(sink, control, degrees, Custom::Rederive)
+                            .await;
+                    }
+                }
+                TrayEvent::SetFanCurve(curve) => set_fan_curve(&state, sink, curve).await,
                 TrayEvent::ShowBattery(token) => app.activate_action(
                     status::ACTION,
                     Some(&status::target_from_tray(Target::Battery, token)),
@@ -207,6 +223,34 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             }
         }
     });
+}
+
+/// A curve from the tray, written only where one already runs the fan: the
+/// switch is the window's, and a menu drawn before it was turned off turns no
+/// curve back on.
+async fn set_fan_curve(state: &AppState, sink: Sink<'_>, curve: FanCurve) {
+    let Ok(controls) = state.daemon.controls().await else {
+        return;
+    };
+    let Some(control) = &controls.thermal else {
+        return;
+    };
+    if !control
+        .fan_curve()
+        .await
+        .is_ok_and(|setting| setting.following)
+    {
+        return;
+    }
+    let landed =
+        window::fans::apply_fan_curve(sink, control, Some(curve), window::fans::Writer::Tray).await;
+    // A hidden window's draft is older than this write.
+    if landed
+        && matches!(sink, Sink::Tray { .. })
+        && let Some(ui) = state.built_ui()
+    {
+        ui.fans_superseded();
+    }
 }
 
 fn main() -> glib::ExitCode {
@@ -267,6 +311,7 @@ fn main() -> glib::ExitCode {
     // window.
     let startup_state = state.clone();
     app.connect_startup(move |app| {
+        icons::register();
         layers::style();
         startup_state.keeper.replace(Keeper::new(app).map(Rc::new));
         setup_tray(app, startup_state.clone());

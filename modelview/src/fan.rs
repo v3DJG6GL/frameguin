@@ -1,14 +1,27 @@
-//! Where the fan starts: the presets a front end offers, and the words for a
-//! shift over the factory temperatures.
+//! The fan's two settings and the words for them: where the EC's own fan
+//! logic starts the fan, and the curve Frameguin runs it along in its place
+//! — the presets a front end offers for each, the menu the tray builds from
+//! whichever is in force, the words for a curve and its points, and where
+//! the labels along a curve's axes sit.
+//!
+//! A curve's speed is a share of the range the fan runs in, 1 % its slowest
+//! turning and 0 % stopped. The shapes are curves on the temperature the
+//! daemon follows a curve by: the hottest of the sensors the EC's own fan
+//! logic weighs, which on most boards is the processor die in practice.
 
+use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
+use frameguin_model::curve;
+
+use crate::battery::reading::percent_label;
 use crate::rows::{Custom, names, row_for, with_custom_row};
+use crate::thermal::celsius_label;
+use crate::words::joined;
 
 const PRESETS: [(&str, i16); 3] = [("Quieter", 5), ("Factory", 0), ("Cooler", -5)];
 
-/// The combo's rows: presets, followed by the Custom row that reveals a
-/// slider.
+/// The Start combo's rows: presets, followed by the Custom row that reveals
+/// a slider.
 pub struct FanRows;
-
 impl FanRows {
     #[must_use]
     pub const fn custom_row() -> usize {
@@ -53,10 +66,541 @@ pub const fn subtitle(shift: Option<i16>) -> &'static str {
     }
 }
 
+/// A shape: its name and its points as (°C, %).
+struct Shape {
+    name: &'static str,
+    points: &'static [(u8, u8)],
+}
+
+const SHAPES: [Shape; 3] = [
+    Shape {
+        name: "Quiet",
+        points: &[(54, 0), (55, 1), (75, 15), (88, 35), (96, 70), (100, 100)],
+    },
+    Shape {
+        name: "Balanced",
+        points: &[(49, 0), (50, 1), (70, 20), (85, 45), (95, 75), (100, 100)],
+    },
+    Shape {
+        name: "Performance",
+        points: &[(40, 10), (60, 30), (75, 55), (85, 80), (92, 100)],
+    },
+];
+
+/// The shape a curve starts from before the user picked one.
+const FIRST_SHAPE: usize = 1;
+
+const OWN_CURVE: &str = "Your own curve";
+
+/// What a Shape row puts in the editor: a preset's curve, or the user's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShapePick {
+    Preset(FanCurve),
+    Own,
+}
+
+/// The Shape combo's rows: the presets, then a Custom row, offered only once
+/// the user has a curve of their own.
+pub struct ShapeRows;
+
+impl ShapeRows {
+    #[must_use]
+    pub const fn custom_row() -> usize {
+        SHAPES.len()
+    }
+
+    #[must_use]
+    pub fn labels(own: bool) -> Vec<String> {
+        let presets = SHAPES.iter().map(|shape| shape.name.to_owned()).collect();
+        if own {
+            with_custom_row(presets)
+        } else {
+            presets
+        }
+    }
+
+    /// The curve a preset row draws; None for any other row.
+    #[must_use]
+    pub fn curve(row: usize) -> Option<FanCurve> {
+        let shape = SHAPES.get(row)?;
+        Some(FanCurve {
+            points: shape
+                .points
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        })
+    }
+
+    #[must_use]
+    pub fn first() -> FanCurve {
+        Self::curve(FIRST_SHAPE).unwrap_or_else(|| FanCurve { points: Vec::new() })
+    }
+
+    #[must_use]
+    pub fn at(row: usize) -> Option<ShapePick> {
+        if row == Self::custom_row() {
+            return Some(ShapePick::Own);
+        }
+        Self::curve(row).map(ShapePick::Preset)
+    }
+
+    /// Which preset draws `curve`; None for a curve of the user's.
+    #[must_use]
+    pub fn preset_row(curve: &FanCurve) -> Option<usize> {
+        (0..SHAPES.len()).find(|&row| Self::curve(row).as_ref() == Some(curve))
+    }
+
+    /// The row a curve shows on: its preset's, else the Custom row.
+    #[must_use]
+    pub fn row(curve: &FanCurve) -> usize {
+        Self::preset_row(curve).unwrap_or(Self::custom_row())
+    }
+
+    /// The line under a row's name: for a preset, where it starts and where
+    /// it reaches full speed. The user's own curve is summed up beside its
+    /// drawing instead, the summary moving with every edit.
+    #[must_use]
+    pub fn description(row: usize) -> Option<String> {
+        if row == Self::custom_row() {
+            return Some(OWN_CURVE.to_owned());
+        }
+        Self::curve(row).map(|curve| curve_summary(&curve))
+    }
+}
+
+/// What the switch writes once it has moved to `on` and the user answered
+/// the question before a curve: the curve to follow, last used or the first
+/// shape, or None to hand the fan back. Declined, it writes nothing; turned
+/// off, the answer is not weighed, nothing having been asked.
+#[must_use]
+pub fn switch_write(
+    on: bool,
+    confirmed: bool,
+    last: Option<&FanCurve>,
+) -> Option<Option<FanCurve>> {
+    if !on {
+        return Some(None);
+    }
+    confirmed.then(|| Some(last.cloned().unwrap_or_else(ShapeRows::first)))
+}
+
+/// A curve the user made, which a menu offers again under Custom; None for
+/// a preset's.
+#[must_use]
+pub fn own_curve(setting: &CurveSetting) -> Option<&FanCurve> {
+    setting
+        .curve
+        .as_ref()
+        .filter(|curve| ShapeRows::preset_row(curve).is_none())
+}
+
+/// What a row of the tray's fan menu sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FanPick {
+    Start(i16),
+    Curve(FanCurve),
+}
+
+/// The tray's fan menu, following the switch: the start presets while the
+/// EC runs the fan, and while a curve does, the shapes and the user's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FanMenu {
+    title: &'static str,
+    rows: Vec<(String, FanPick)>,
+}
+
+impl FanMenu {
+    #[must_use]
+    pub fn new(following: bool, own: Option<&FanCurve>) -> Self {
+        if !following {
+            let rows = PRESETS
+                .iter()
+                .map(|&(name, degrees)| (name.to_owned(), FanPick::Start(degrees)))
+                .collect();
+            return Self {
+                title: "Fan start",
+                rows,
+            };
+        }
+        let rows = ShapeRows::labels(own.is_some())
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, label)| {
+                let curve = ShapeRows::curve(row).or_else(|| own.cloned())?;
+                Some((label, FanPick::Curve(curve)))
+            })
+            .collect();
+        Self {
+            title: "Fan curve",
+            rows,
+        }
+    }
+
+    #[must_use]
+    pub const fn title(&self) -> &'static str {
+        self.title
+    }
+
+    #[must_use]
+    pub fn labels(&self) -> Vec<String> {
+        self.rows.iter().map(|(label, _)| label.clone()).collect()
+    }
+
+    /// Which row sends `pick`; None for a setting no row sends.
+    #[must_use]
+    pub fn row(&self, pick: &FanPick) -> Option<usize> {
+        self.rows.iter().position(|(_, sent)| sent == pick)
+    }
+
+    #[must_use]
+    pub fn at(&self, row: usize) -> Option<FanPick> {
+        self.rows.get(row).map(|(_, pick)| pick.clone())
+    }
+}
+
+/// A curve no row of the menu sends, in its own words.
+pub const UNLISTED_CURVE: &str = "Custom";
+
+/// One fact about a curve: a few words and, where the fact has one, the
+/// temperature it happens at, kept apart so a front end can set the two
+/// differently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landmark {
+    pub label: &'static str,
+    pub value: Option<String>,
+}
+
+/// Where a curve starts turning the fans and where it reaches full speed,
+/// as the daemon follows it between its points.
+#[must_use]
+pub fn curve_landmarks(curve: &FanCurve) -> Vec<Landmark> {
+    let (start, full) = curve::landmarks(curve);
+    let at = |celsius: u8| Some(celsius_label(i32::from(celsius)));
+    let start = start.map_or(
+        Landmark {
+            label: "Always on",
+            value: None,
+        },
+        |celsius| Landmark {
+            label: "Off below",
+            value: at(celsius),
+        },
+    );
+    let full = full.map(|celsius| Landmark {
+        label: "Full speed from",
+        value: at(celsius),
+    });
+    std::iter::once(start).chain(full).collect()
+}
+
+/// [`curve_landmarks`] as one line, for where only plain text fits.
+#[must_use]
+pub fn curve_summary(curve: &FanCurve) -> String {
+    let parts: Vec<String> = curve_landmarks(curve)
+        .into_iter()
+        .enumerate()
+        .map(|(place, landmark)| {
+            let label = if place == 0 {
+                landmark.label.to_owned()
+            } else {
+                landmark.label.to_lowercase()
+            };
+            match landmark.value {
+                Some(value) => format!("{label} {value}"),
+                None => label,
+            }
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// A point as its speed at its temperature.
+#[must_use]
+pub fn point_label(point: CurvePoint) -> String {
+    format!(
+        "{} at {}",
+        percent_label(point.percent),
+        celsius_label(i32::from(point.celsius))
+    )
+}
+
+/// The whole curve in words, point by point, for whoever cannot see it drawn.
+#[must_use]
+pub fn curve_description(curve: &FanCurve) -> String {
+    let points: Vec<String> = curve
+        .points
+        .iter()
+        .map(|&point| point_label(point))
+        .collect();
+    points.join(", ")
+}
+
+/// What the line above a curve's drawing says: what it names, and where
+/// that sits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Readout {
+    pub title: String,
+    pub value: String,
+}
+
+/// A point by its place along the curve, counted from 1.
+#[must_use]
+pub fn point_readout(index: usize, point: CurvePoint) -> Readout {
+    Readout {
+        title: format!("Point {}", index + 1),
+        value: spot(i32::from(point.celsius), point.percent),
+    }
+}
+
+/// The speed `curve` asks for at the temperature it is followed by,
+/// `celsius`.
+#[must_use]
+pub fn now_readout(celsius: i32, curve: &FanCurve) -> Readout {
+    Readout {
+        title: format!("At {}", celsius_label(celsius)),
+        value: percent_label(curve.percent_at(celsius)),
+    }
+}
+
+fn spot(celsius: i32, percent: u8) -> String {
+    joined([celsius_label(celsius), percent_label(percent)])
+}
+
+/// How far apart the temperature axis's labels may sit, closest first; the
+/// grid under them keeps the closest whichever is taken.
+pub const CELSIUS_STRIDES: [u8; 3] = [10, 20, 50];
+pub const PERCENT_STRIDES: [u8; 3] = [20, 25, 50];
+
+/// The closest of `strides` that leaves `room` for each label, `per_unit`
+/// apart for every unit of the axis; the widest where none does.
+#[must_use]
+pub fn stride(strides: &[u8], per_unit: f64, room: f64) -> u8 {
+    strides
+        .iter()
+        .copied()
+        .find(|&stride| per_unit * f64::from(stride) >= room)
+        .or_else(|| strides.last().copied())
+        .unwrap_or(1)
+}
+
+/// The labelled values from `from` to `to`: the whole multiples of `stride`,
+/// so 100 is among them whichever stride is taken.
+pub fn ticks(from: u8, to: u8, stride: u8) -> impl Iterator<Item = u8> {
+    (from..=to).filter(move |value| value % stride.max(1) == 0)
+}
+
+/// A figure on an axis, its unit at the axis's end.
+#[must_use]
+pub fn tick_label(value: u8) -> String {
+    value.to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FanRows, shift_label, subtitle};
+    use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
+
+    use super::{
+        CELSIUS_STRIDES, FanMenu, FanPick, FanRows, PERCENT_STRIDES, ShapePick, ShapeRows,
+        curve_description, curve_landmarks, curve_summary, now_readout, own_curve, point_readout,
+        shift_label, stride, subtitle, switch_write, ticks,
+    };
     use crate::rows::Custom;
+
+    fn points(pairs: &[(u8, u8)]) -> FanCurve {
+        FanCurve {
+            points: pairs
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        }
+    }
+
+    fn own() -> FanCurve {
+        points(&[(40, 0), (41, 30), (80, 100)])
+    }
+
+    #[test]
+    fn every_shape_is_a_curve_the_daemon_takes() {
+        for row in 0..ShapeRows::custom_row() {
+            assert_eq!(ShapeRows::curve(row).unwrap().check(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_shape_reads_back_on_its_own_row_and_any_other_curve_on_custom() {
+        for row in 0..ShapeRows::custom_row() {
+            let curve = ShapeRows::curve(row).unwrap();
+            assert_eq!(ShapeRows::at(row), Some(ShapePick::Preset(curve.clone())));
+            assert_eq!(ShapeRows::row(&curve), row);
+        }
+        assert_eq!(ShapeRows::row(&own()), ShapeRows::custom_row());
+        assert_eq!(ShapeRows::at(ShapeRows::custom_row()), Some(ShapePick::Own));
+        assert_eq!(ShapeRows::first(), ShapeRows::curve(1).unwrap());
+    }
+
+    #[test]
+    fn the_custom_shape_is_listed_only_once_the_user_has_a_curve() {
+        assert_eq!(
+            ShapeRows::labels(false),
+            ["Quiet", "Balanced", "Performance"]
+        );
+        assert_eq!(
+            ShapeRows::labels(true),
+            ["Quiet", "Balanced", "Performance", "Custom"]
+        );
+    }
+
+    #[test]
+    fn each_shape_says_where_it_starts_and_where_it_is_at_full_speed() {
+        let described: Vec<_> = (0..=ShapeRows::custom_row())
+            .map(|row| ShapeRows::description(row).unwrap())
+            .collect();
+        assert_eq!(
+            described,
+            [
+                "Off below 55 °C, full speed from 100 °C",
+                "Off below 50 °C, full speed from 100 °C",
+                "Always on, full speed from 92 °C",
+                "Your own curve",
+            ]
+        );
+    }
+
+    #[test]
+    fn turning_the_switch_on_follows_the_last_curve_or_the_first_shape_once_confirmed() {
+        assert_eq!(
+            switch_write(true, true, None),
+            Some(Some(ShapeRows::first()))
+        );
+        assert_eq!(switch_write(true, true, Some(&own())), Some(Some(own())));
+        assert_eq!(switch_write(true, false, Some(&own())), None);
+    }
+
+    #[test]
+    fn turning_the_switch_off_hands_the_fan_back_whatever_was_answered() {
+        for confirmed in [true, false] {
+            assert_eq!(switch_write(false, confirmed, Some(&own())), Some(None));
+        }
+    }
+
+    #[test]
+    fn only_a_curve_no_shape_draws_is_the_users_own() {
+        let setting = |curve| CurveSetting {
+            following: false,
+            curve,
+        };
+        assert_eq!(own_curve(&setting(Some(own()))), Some(&own()));
+        assert_eq!(own_curve(&setting(Some(ShapeRows::first()))), None);
+        assert_eq!(own_curve(&setting(None)), None);
+    }
+
+    #[test]
+    fn the_menu_offers_the_starts_while_the_firmware_runs_the_fan() {
+        let menu = FanMenu::new(false, Some(&own()));
+        assert_eq!(menu.title(), "Fan start");
+        assert_eq!(menu.labels(), ["Quieter", "Factory", "Cooler"]);
+        assert_eq!(menu.at(2), Some(FanPick::Start(-5)));
+        assert_eq!(menu.row(&FanPick::Start(0)), Some(1));
+        assert_eq!(menu.row(&FanPick::Start(3)), None);
+    }
+
+    #[test]
+    fn the_menu_offers_the_shapes_and_the_users_own_while_a_curve_runs_the_fan() {
+        let menu = FanMenu::new(true, None);
+        assert_eq!(menu.title(), "Fan curve");
+        assert_eq!(menu.labels(), ["Quiet", "Balanced", "Performance"]);
+        assert_eq!(menu.row(&FanPick::Curve(own())), None);
+        let menu = FanMenu::new(true, Some(&own()));
+        assert_eq!(
+            menu.labels(),
+            ["Quiet", "Balanced", "Performance", "Custom"]
+        );
+        assert_eq!(menu.row(&FanPick::Curve(own())), Some(3));
+        assert_eq!(menu.at(3), Some(FanPick::Curve(own())));
+        let balanced = FanPick::Curve(ShapeRows::first());
+        assert_eq!(menu.row(&balanced), Some(1));
+        assert_eq!(menu.at(4), None);
+    }
+
+    #[test]
+    fn a_curve_is_described_point_by_point() {
+        let curve = points(&[(40, 20), (80, 90)]);
+        assert_eq!(curve_description(&curve), "20% at 40 °C, 90% at 80 °C");
+    }
+
+    #[test]
+    fn a_summary_follows_the_curve_between_its_points() {
+        let curve = points(&[(20, 0), (80, 20), (100, 100)]);
+        assert_eq!(
+            curve_summary(&curve),
+            "Off below 22 °C, full speed from 100 °C"
+        );
+    }
+
+    #[test]
+    fn a_curve_turning_from_its_first_point_is_always_on() {
+        let curve = points(&[(30, 20), (70, 100), (90, 100)]);
+        assert_eq!(curve_summary(&curve), "Always on, full speed from 70 °C");
+    }
+
+    #[test]
+    fn a_point_reads_by_its_place_and_where_it_sits() {
+        let readout = point_readout(
+            2,
+            CurvePoint {
+                celsius: 70,
+                percent: 30,
+            },
+        );
+        assert_eq!(readout.title, "Point 3");
+        assert_eq!(readout.value, "70 °C · 30%");
+    }
+
+    #[test]
+    fn now_reads_the_speed_the_curve_asks_at_the_temperature() {
+        let curve = points(&[(40, 0), (80, 80), (100, 100)]);
+        let readout = now_readout(60, &curve);
+        assert_eq!(readout.title, "At 60 °C");
+        assert_eq!(readout.value, "40%");
+        assert_eq!(now_readout(120, &curve).value, "100%");
+    }
+
+    #[test]
+    fn a_landmark_keeps_its_temperature_apart_from_its_words() {
+        let landmarks = curve_landmarks(&points(&[(20, 0), (80, 20), (100, 100)]));
+        assert_eq!(landmarks.len(), 2);
+        assert_eq!(landmarks[0].label, "Off below");
+        assert_eq!(landmarks[0].value.as_deref(), Some("22 °C"));
+        assert_eq!(landmarks[1].label, "Full speed from");
+        assert_eq!(landmarks[1].value.as_deref(), Some("100 °C"));
+        let on = curve_landmarks(&points(&[(30, 20), (70, 90), (90, 90)]));
+        assert_eq!(on.len(), 1);
+        assert_eq!(on[0].label, "Always on");
+        assert_eq!(on[0].value, None);
+    }
+
+    #[test]
+    fn the_closest_stride_with_room_is_taken_and_the_widest_without() {
+        assert_eq!(stride(&CELSIUS_STRIDES, 3.0, 26.0), 10);
+        assert_eq!(stride(&CELSIUS_STRIDES, 2.5, 26.0), 20);
+        assert_eq!(stride(&CELSIUS_STRIDES, 1.0, 26.0), 50);
+        assert_eq!(stride(&CELSIUS_STRIDES, 0.1, 26.0), 50);
+        assert_eq!(stride(&PERCENT_STRIDES, 1.0, 22.0), 25);
+    }
+
+    #[test]
+    fn a_hundred_is_labelled_whichever_stride_is_taken() {
+        for stride in CELSIUS_STRIDES {
+            assert!(ticks(20, 100, stride).any(|value| value == 100));
+        }
+        assert_eq!(
+            ticks(20, 100, 20).collect::<Vec<_>>(),
+            [20, 40, 60, 80, 100]
+        );
+        assert_eq!(ticks(5, 100, 50).collect::<Vec<_>>(), [50, 100]);
+        assert_eq!(ticks(0, 100, 25).collect::<Vec<_>>(), [0, 25, 50, 75, 100]);
+    }
 
     #[test]
     fn each_preset_reads_back_on_its_own_row() {

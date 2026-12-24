@@ -3,7 +3,7 @@
 
 use frameguin_contract::{
     Fan, FanDuty, Platform, Sensor, Temperature, ThermalLayout, ThermalState, Thresholds, Throttle,
-    ThrottleSource,
+    ThrottleSource, kelvin_to_celsius,
 };
 use frameguin_model::fan::FanPlacement;
 use frameguin_model::sensor::{SensorKind, ZERO_CELSIUS_KELVIN};
@@ -16,11 +16,16 @@ use crate::words::{joined, span, yes_no};
 pub const NOT_PRESENT: &str = "Not present";
 
 fn celsius(kelvin: u16) -> String {
-    format!("{} °C", degrees(kelvin))
+    celsius_label(kelvin_to_celsius(kelvin))
 }
 
-fn degrees(kelvin: u16) -> i32 {
-    i32::from(kelvin) - i32::from(ZERO_CELSIUS_KELVIN)
+/// The unit of [`celsius_label`], for a figure that goes without it.
+pub const CELSIUS_UNIT: &str = "°C";
+
+/// A temperature in degrees Celsius.
+#[must_use]
+pub fn celsius_label(degrees: i32) -> String {
+    format!("{degrees} {CELSIUS_UNIT}")
 }
 
 #[must_use]
@@ -93,7 +98,10 @@ pub fn fan_name(platform: Platform, index: u8, fans: usize) -> String {
 /// Empty where the EC holds none.
 fn thresholds_label(thresholds: &Thresholds) -> String {
     let fan = match (thresholds.fan_off, thresholds.fan_max) {
-        (Some(off), Some(max)) => Some(format!("Fan {}", span(degrees(off), celsius(max)))),
+        (Some(off), Some(max)) => Some(format!(
+            "Fan {}",
+            span(kelvin_to_celsius(off), celsius(max))
+        )),
         (Some(off), None) => Some(format!("Fan from {}", celsius(off))),
         (None, Some(max)) => Some(format!("Fan full at {}", celsius(max))),
         (None, None) => None,
@@ -210,7 +218,7 @@ impl Scale {
         for kelvin in marks.into_iter().chain([self.end, TRACK_START_KELVIN]) {
             let position = self.at(kelvin);
             if ticks.iter().all(|(taken, _)| *taken != position) {
-                ticks.push((position, degrees(kelvin).to_string()));
+                ticks.push((position, kelvin_to_celsius(kelvin).to_string()));
             }
         }
 

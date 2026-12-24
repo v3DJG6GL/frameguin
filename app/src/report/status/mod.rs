@@ -52,16 +52,18 @@ pub(crate) enum Target {
     /// The port powering the machine, or the first port where none is —
     /// settled against the reading the window holds when it is opened.
     Charger,
+    Temperatures,
 }
 
 impl Target {
     /// A target missing here is read back as no target at all.
-    const ALL: [Self; 2] = [Self::Battery, Self::Charger];
+    const ALL: [Self; 3] = [Self::Battery, Self::Charger, Self::Temperatures];
 
     fn name(self) -> &'static str {
         match self {
             Self::Battery => "battery",
             Self::Charger => "charger",
+            Self::Temperatures => "temperatures",
         }
     }
 }
@@ -577,7 +579,13 @@ mod tests {
 
     #[test]
     fn a_window_asks_with_no_token() {
-        for sent in [None, Some(Target::Battery), Some(Target::Charger)] {
+        let targets = [
+            None,
+            Some(Target::Battery),
+            Some(Target::Charger),
+            Some(Target::Temperatures),
+        ];
+        for sent in targets {
             let (read, asked) = read_back(&target(sent));
             assert!(read == sent);
             assert!(matches!(asked, Asked::InWindow));

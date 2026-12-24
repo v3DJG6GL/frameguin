@@ -19,9 +19,9 @@ Then install the system libraries:
 
 ```sh
 # Debian and Ubuntu
-sudo apt install libgtk-4-dev libadwaita-1-dev libudev-dev pkg-config build-essential
+sudo apt install libgtk-4-dev libadwaita-1-dev libudev-dev libglib2.0-dev-bin pkg-config build-essential
 # Fedora
-sudo dnf install gtk4-devel libadwaita-devel systemd-devel pkgconf-pkg-config gcc
+sudo dnf install gtk4-devel libadwaita-devel systemd-devel glib2-devel pkgconf-pkg-config gcc
 ```
 
 Build and install under `/usr/local`:
