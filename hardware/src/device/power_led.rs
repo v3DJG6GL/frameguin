@@ -205,12 +205,13 @@ impl PowerLedControl for PowerLed {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     use frameguin_contract::{DeviceError, PowerLedControl, PowerLedLevel};
 
     use super::{Brightness, KEY_BRIGHTNESS, PowerLed, Restorable};
     use crate::mirror::Mirrors;
-    use crate::testing::{LedEc, Leds, Log, Memory, mirrors, ready, writes};
+    use crate::testing::{LedEc, Leds, Log, Memory, Refusals, mirrors, ready, writes};
 
     enum Refusing {
         Neither,
@@ -252,7 +253,10 @@ mod tests {
         });
         let leds = Box::new(Leds {
             controllable: machine.node,
-            refusing_release: matches!(machine.refusing, Refusing::Kernel),
+            refusing: Arc::new(Refusals {
+                release: AtomicBool::new(matches!(machine.refusing, Refusing::Kernel)),
+                ..Refusals::default()
+            }),
             log: log.clone(),
             ..Leds::default()
         });
