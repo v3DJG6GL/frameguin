@@ -237,9 +237,8 @@ struct Memo {
 /// Remembers what a read answered, absence included, and asks only once.
 ///
 /// What has to be remembered is the *answer* rather than the success: a read
-/// that cannot arrive — a pack that keeps no cycle count, a board whose
-/// passthrough does not answer — would otherwise be asked again by every walk
-/// that wants it.
+/// that cannot arrive — a board whose passthrough does not answer — would
+/// otherwise be asked again by every walk that wants it.
 fn remembered<T: Clone>(slot: &OnceLock<Option<T>>, read: impl FnOnce() -> Option<T>) -> Option<T> {
     slot.get_or_init(read).clone()
 }
