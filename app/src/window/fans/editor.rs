@@ -837,8 +837,8 @@ const QUIET_CLASS: &str = "frameguin-quiet";
 /// what moves, not one thing above the rest.
 const CHIP_CLASS: &str = "frameguin-chip";
 
-/// Lays two halves side by side without the padding a flow box gives its
-/// children for drawing a selection, which this one has none of.
+/// Lays two halves side by side without the padding and the hover a flow box
+/// gives its children for drawing a selection, which this one has none of.
 const FOOTER_CLASS: &str = "frameguin-footer";
 
 fn style() {
@@ -846,7 +846,7 @@ fn style() {
         ".{QUIET_CLASS} > button:not(:hover):not(:checked):not(:active) {{ opacity: 0.6; }}
          .{CHIP_CLASS} {{ padding: 0 7px; border-radius: 999px; font-weight: 600;
              background-color: alpha(currentColor, 0.1); font-feature-settings: \"tnum\"; }}
-         .{FOOTER_CLASS} > flowboxchild {{ padding: 0; }}"
+         .{FOOTER_CLASS} > flowboxchild {{ padding: 0; background: none; box-shadow: none; }}"
     ));
 }
 
