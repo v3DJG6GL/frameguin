@@ -172,28 +172,33 @@ fn reachable(thresholds: &Thresholds, ceiling: Option<u16>) -> Thresholds {
 pub struct Scale {
     platform: Platform,
     end: u16,
+    /// Where the scale ends with no fan ramp on it.
+    end_without_ramps: u16,
     fan_ranges: bool,
 }
 
 impl Scale {
     #[must_use]
     pub fn of(platform: Platform, sensors: &[Sensor], thresholds: &[Thresholds]) -> Self {
-        let end = sensors
-            .iter()
-            .filter_map(|sensor| {
-                let own = own(sensor, thresholds)?;
-                ceiling(platform, sensor).or_else(|| {
-                    let ramp_end = own.fan_off.and(own.fan_max);
-                    [own.warn, own.high, own.halt, ramp_end]
-                        .into_iter()
-                        .flatten()
-                        .max()
+        let end = |ramps: bool| {
+            sensors
+                .iter()
+                .filter_map(|sensor| {
+                    let own = own(sensor, thresholds)?;
+                    ceiling(platform, sensor).or_else(|| {
+                        let ramp_end = own.fan_off.and(own.fan_max).filter(|_| ramps);
+                        [own.warn, own.high, own.halt, ramp_end]
+                            .into_iter()
+                            .flatten()
+                            .max()
+                    })
                 })
-            })
-            .fold(TRACK_END_KELVIN, u16::max);
+                .fold(TRACK_END_KELVIN, u16::max)
+        };
         Self {
             platform,
-            end,
+            end: end(true),
+            end_without_ramps: end(false),
             fan_ranges: true,
         }
     }
@@ -203,6 +208,7 @@ impl Scale {
     #[must_use]
     pub const fn without_fan_ranges(self) -> Self {
         Self {
+            end: self.end_without_ramps,
             fan_ranges: false,
             ..self
         }
@@ -468,6 +474,17 @@ mod tests {
             track.description,
             "Throttles at 88 °C · Shuts down at 98 °C"
         );
+    }
+
+    #[test]
+    fn a_ramp_past_100_degrees_stretches_no_scale_under_a_curve() {
+        let ramp_to_105 = Thresholds {
+            fan_max: Some(378),
+            ..thresholds()
+        };
+        let scale = Scale::of(DIE_READS_TO_100, &[thermistor()], &[ramp_to_105]);
+        assert_eq!(scale.end, 378);
+        assert_eq!(scale.without_fan_ranges().end, 373);
     }
 
     #[test]
