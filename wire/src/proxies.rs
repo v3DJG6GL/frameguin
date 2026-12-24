@@ -43,11 +43,13 @@ pub trait Frameguin {
     /// after a boot or a resume.
     async fn get_restore(&self) -> zbus::Result<bool>;
     async fn set_restore(&self, enabled: bool) -> zbus::Result<()>;
-    /// Writes them back now where the switch is on; a blink paused for a
-    /// sleep and the touchpad's mirrored settings are taken up either way.
+    /// Writes them back now where the switch is on; a fan curve and a blink
+    /// paused for a sleep, a curve stalled by a tick that panicked, and the
+    /// touchpad's mirrored settings are taken up either way.
     async fn restore(&self) -> zbus::Result<()>;
-    /// Ends a blink before a sleep, and starts none until the next restore
-    /// or a minute has passed.
+    /// Hands a followed curve's fans back to the EC and ends a blink before
+    /// a sleep, taking up neither until the next restore or a minute has
+    /// passed.
     async fn prepare_sleep(&self) -> zbus::Result<()>;
 }
 
