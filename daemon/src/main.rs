@@ -39,7 +39,10 @@ fn main() -> zbus::Result<()> {
         let conn = Connection::system().await?;
         root::serve(&conn, last_used, detected).await?;
         Ok::<_, zbus::Error>(conn)
-    })?;
+    })
+    // The blink is already following, and a failed start reaches neither
+    // the stop thread nor the idle exit.
+    .inspect_err(|_| fingerprint::release(blink.as_ref()))?;
     loop {
         std::thread::sleep(Duration::from_mins(1));
         if clock.lock().unwrap().elapsed() > IDLE_EXIT {
