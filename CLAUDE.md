@@ -220,23 +220,19 @@ it and the non-obvious constraints.
   the rule both timers and subscriptions obey, that nothing repeats while its
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
-  remembers. `raise.rs` is what the tray does to the app's windows — show,
-  raise or, for its icon alone, hide — the choice kept apart from the GTK
-  calls so it is testable without a window. `kwin.rs` is where that window
-  comes back to: the spot the user left it at, kept in `window.ini` beside
-  the app's other files, and the script that has KWin put it there.
-  `kwin/spot.rs` is the spot and what the script is told, `kwin/script.js`
-  what runs inside KWin. `about.rs` is the report and the
-  dialog that renders it,
+  remembers. `raise.rs` is what the tray does to the app's windows, kept
+  apart from the GTK calls so it is testable without a window, and
+  `kwin.rs` with `kwin/` where the main window comes back to.
+  `about.rs` is the report and the dialog that renders it,
+  `settings.rs` the app's own preferences file, held once in `AppState`
+  since each save writes the whole file,
   `autostart.rs` the desktop entry whose path and content cannot be written
-  apart, `settings.rs` the app's own preferences file, which the hidden
-  confirmations and the tray icon's look share, held once in `AppState` since
-  each save writes the whole file, `failure.rs` how a failed daemon call is
-  told — the sentence both tellings open with, the toast a window or dialog
-  shows, and the notification a session with no window sends instead, along
-  with the withdrawal pending against it. A failure with no device behind it
-  words itself where it happens, the `DeviceError` those take being what drops
-  the D-Bus error name and there being none to drop. `main.rs` keeps what has to know both
+  apart, `failure.rs` how a failed daemon call is told — the sentence both
+  tellings open with, the toast a window or dialog shows, and the notification a
+  session with no window sends instead, along with the withdrawal pending
+  against it. A failure with no device behind it words itself where it
+  happens, the `DeviceError` those take being what drops the D-Bus error
+  name and there being none to drop. `main.rs` keeps what has to know both
   front-ends — the app id, the
   bus attachment, the lazily built window, the shared reading, and the tray
   event loop, exhaustive over `TrayEvent` so a new variant fails to build
@@ -269,14 +265,9 @@ it and the non-obvious constraints.
   but the only one that compiles — `report/status/` does this because both
   front-ends reach it. Its action carries the page to open on, forwarded to
   an action on the window it found or built, since only that window holds
-  the rows a target is settled against. It also carries whether the tray
-  asked and the activation token its host sent: a window already open is
-  raised as `raise.rs` raises the main one, and in the parameter, rather than
-  in a slot beside the action, a token cannot outlive the click it came with
-  and raise something else. Asked from one of the app's own windows it
-  carries neither, GTK obtaining a token from the click there. `about.rs`
-  does not own its entry, and needs not: only the window's menu opens it, so
-  `main.rs` holding that entry leaves nothing able to drift.
+  the rows a target is settled against. `about.rs` does not, and needs not:
+  only the window's menu opens it, so `main.rs` holding that entry leaves
+  nothing able to drift.
 - Inside `hardware/`, the transport modules are drawn by how a control
   reaches the machine, so the filename answers which way; which module
   reaches the machine which way is the crate's own module doc, so a module
@@ -405,41 +396,20 @@ it and the non-obvious constraints.
   "toggle" would invert whatever
   the app believed by the time it landed, which is the command-channel mistake
   above in its other form — there a widget's position stood in for the
-  command, here the gesture would. A click on the icon itself is a gesture,
-  and is sent as one, `IconClicked`: only GTK knows where the window is, so
-  `raise.rs` decides there and then, hiding the window only where it is the
-  active one and otherwise showing or raising it. The menu's Open is a state
-  like the rest and never hides, and so are the lines opening Readings. All
-  carry the activation token the host sent, the only thing a Wayland
-  compositor raises a window for; without one the window is remapped, and a
-  compositor places a window anew each time it is mapped.
+  command, here the gesture would. A click on the icon itself is the one
+  gesture, `IconClicked`, since only GTK knows whether the window is the
+  active one, which `raise.rs` decides. An event opening a window carries the
+  activation token the host sent, the only thing a Wayland compositor raises
+  a window for; without one the window is remapped and placed anew.
 - The main window comes back to where the user dragged it through a script
-  loaded into KWin, in a Plasma session on Wayland and nowhere else. An app
-  is told no position there and can ask for none, and a KWin window rule set
-  to Remember forgets the position at logout. KWin has the session
-  management protocol made for this; once GTK offers it to apps, `kwin.rs`,
-  its directory, `Keeper` in `main.rs` and the script's CI step go. Until
-  then: the script is loaded for every opening before the window is mapped,
-  so a path that maps the main window goes through `prepare_place`, which
-  nothing checks, and one that only raises it leaves the script alone. The
-  answer to a click is decided before the wait and carried out after it,
-  the window being able to gain the focus in between. The wait is bounded,
-  and a KWin that refuses or stays silent costs the position and never the
-  window. The script places the
-  window as KWin adds it, which is before its first frame. What it needs of
-  the app comes in its text, a reply over the bus arriving a frame late,
-  and what needs the panels and monitors of that moment, holding the window
-  in the free area, is decided inside it. It knows the window by the app's
-  pid and the title, which the other windows do not share, and records a
-  user's drag alone: a tile, a maximized window and a position KWin chose
-  are not recorded, and a resize from an edge that moves the corner updates
-  a position but never makes the first one, which would end the opening
-  beside the icon for a window nobody moved. With nothing recorded, a click on the tray icon opens
-  the window beside the pointer; the coordinates the click carries are not
-  used, Plasma scaling them for Xwayland by default. Any client on the
-  session bus can call the interface the script reports to, so it does
-  nothing but record a position, checked on arrival and escaped into the
-  script.
+  loaded into KWin, in a Plasma session on Wayland and nowhere else: an app
+  is told no position there, and a KWin window rule set to Remember forgets
+  it at logout. Once GTK offers apps KWin's session management protocol,
+  `kwin.rs`, its directory, `Keeper` in `main.rs` and the script's CI step
+  go. Until then, every path that maps the main window goes through
+  `prepare_place`, which nothing checks, so the script is loaded before
+  each mapping; the wait is bounded, and a KWin that refuses or stays
+  silent costs the position and never the window.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth

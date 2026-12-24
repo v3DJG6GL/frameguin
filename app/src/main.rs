@@ -91,7 +91,8 @@ impl AppState {
     }
 
     /// Has the main window's place ready before `answer` is carried out. Only
-    /// an opening that maps the window waits for `KWin`.
+    /// an opening that maps the window waits for `KWin`, and `answer` is
+    /// decided before the wait, since the window can gain the focus during it.
     async fn prepare_place(&self, window: &gtk4::Window, answer: Answer, from_icon: bool) {
         let keeper = self.keeper.borrow().clone();
         if let Some(keeper) = keeper.filter(|_| raise::will_map(window, answer)) {

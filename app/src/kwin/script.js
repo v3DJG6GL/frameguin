@@ -1,7 +1,9 @@
 // Run by KWin, with `frameguin` declared before it by kwin.rs: the app's
 // `pid`, the main window's `title`, the bus name, path and interface it
 // listens on, the `spot` the user left the window at or null, and whether a
-// click on the tray icon is what `fromIcon` the window is being opened.
+// click on the tray icon is what `fromIcon` the window is being opened. They
+// come in the text because a reply over the bus would arrive after the window
+// is placed.
 
 function report(method, ...values) {
     callDBus(frameguin.service, frameguin.path, frameguin.interface, method, ...values.map(String));
