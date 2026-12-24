@@ -117,6 +117,19 @@ fn thresholds_label(thresholds: &Thresholds) -> String {
 }
 
 pub const FAN_RANGE: &str = "Fan range";
+/// The row naming what sets the fan's speed.
+pub const FAN_DRIVER: &str = "Fan speed set by";
+
+/// What sets the fan's speed: the firmware by its ranges, or Frameguin by
+/// the curve it follows.
+#[must_use]
+pub const fn fan_driver_label(curve: bool) -> &'static str {
+    if curve {
+        "Frameguin's fan curve"
+    } else {
+        "Firmware"
+    }
+}
 pub const THROTTLE: &str = "Throttle";
 pub const SHUTDOWN: &str = "Shutdown";
 
@@ -159,6 +172,7 @@ fn reachable(thresholds: &Thresholds, ceiling: Option<u16>) -> Thresholds {
 pub struct Scale {
     platform: Platform,
     end: u16,
+    fan_ranges: bool,
 }
 
 impl Scale {
@@ -177,7 +191,21 @@ impl Scale {
                 })
             })
             .fold(TRACK_END_KELVIN, u16::max);
-        Self { platform, end }
+        Self {
+            platform,
+            end,
+            fan_ranges: true,
+        }
+    }
+
+    /// The scale with no sensor's fan range on it, for while a curve runs the
+    /// fan: the EC's ranges then start and stop nothing.
+    #[must_use]
+    pub const fn without_fan_ranges(self) -> Self {
+        Self {
+            fan_ranges: false,
+            ..self
+        }
     }
 
     fn at(self, kelvin: u16) -> u16 {
@@ -193,7 +221,10 @@ impl Scale {
         temperature: Temperature,
     ) -> Option<Track> {
         let ceiling = ceiling(self.platform, sensor);
-        let reached = reachable(own(sensor, thresholds)?, ceiling);
+        let mut reached = reachable(own(sensor, thresholds)?, ceiling);
+        if !self.fan_ranges {
+            (reached.fan_off, reached.fan_max) = (None, None);
+        }
         // The EC ramps the fan only for a sensor holding both ends. A ramp
         // set to end past the ceiling stops at it, the sensor reading no
         // higher.
@@ -317,8 +348,8 @@ mod tests {
     };
 
     use super::{
-        Mark, Scale, Track, celsius, fan_label, fan_name, sensor_name, temperature_label,
-        thermal_summary, thresholds_label, throttle_label,
+        Mark, Scale, Track, celsius, fan_driver_label, fan_label, fan_name, sensor_name,
+        temperature_label, thermal_summary, thresholds_label, throttle_label,
     };
 
     const AT_67: Temperature = Temperature::Kelvin(340);
@@ -424,6 +455,25 @@ mod tests {
             track.description,
             "Fan 40–75 °C · Throttles at 88 °C · Shuts down at 98 °C"
         );
+    }
+
+    #[test]
+    fn a_track_under_a_curve_leaves_the_fan_range_out() {
+        let all = [thresholds()];
+        let scale = Scale::of(DIE_READS_TO_100, &[thermistor()], &all).without_fan_ranges();
+        let track = scale.track(&thermistor(), &all, AT_67).unwrap();
+        assert_eq!(track.band, None);
+        assert_eq!(ticks(&track), ["98", "88", "100", "20"]);
+        assert_eq!(
+            track.description,
+            "Throttles at 88 °C · Shuts down at 98 °C"
+        );
+    }
+
+    #[test]
+    fn what_sets_the_fan_is_named() {
+        assert_eq!(fan_driver_label(false), "Firmware");
+        assert_eq!(fan_driver_label(true), "Frameguin's fan curve");
     }
 
     #[test]
