@@ -39,6 +39,9 @@ A debug build (`target/debug/frameguin`) talks to whichever daemon is installed,
 so daemon changes need `sudo ./install.sh` first. The app runs as a single
 instance: quit the resident one before launching a new build.
 
+The checks below also need [Node.js](https://nodejs.org), which tests the
+script the app loads into KWin on Plasma.
+
 ## Checks
 
 CI rejects pull requests that fail any of these:
