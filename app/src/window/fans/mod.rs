@@ -398,7 +398,7 @@ impl Group {
             self.scale.set_draw_value(shift.is_some());
             self.scale.set_sensitive(true);
             self.start.set_sensitive(true);
-            self.start.set_subtitle(subtitle(shift));
+            self.start.set_subtitle(&subtitle(shift));
             select_row(&self.start, |selected| {
                 FanRows::row(shift, selected, custom)
             });

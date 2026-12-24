@@ -60,10 +60,11 @@ pub fn shift_label(degrees: i16) -> String {
 }
 
 #[must_use]
-pub const fn subtitle(shift: Option<i16>) -> &'static str {
+pub fn subtitle(shift: Option<i16>) -> String {
     match shift {
-        Some(_) => "When the fan starts, full speed stays as it is",
-        None => "Not one of these settings",
+        Some(0) => "Fan starts at the factory temperature".to_owned(),
+        Some(degrees) => format!("Fan starts {}", shift_label(degrees)),
+        None => "Not one of these settings".to_owned(),
     }
 }
 
@@ -839,8 +840,10 @@ mod tests {
     }
 
     #[test]
-    fn a_start_no_shift_gives_is_told_from_one_that_was_chosen() {
-        assert_eq!(subtitle(Some(3)), subtitle(Some(0)));
-        assert_ne!(subtitle(None), subtitle(Some(0)));
+    fn a_start_is_described_by_where_the_fan_starts() {
+        assert_eq!(subtitle(Some(0)), "Fan starts at the factory temperature");
+        assert_eq!(subtitle(Some(5)), "Fan starts 5 °C later");
+        assert_eq!(subtitle(Some(-10)), "Fan starts 10 °C earlier");
+        assert_eq!(subtitle(None), "Not one of these settings");
     }
 }
