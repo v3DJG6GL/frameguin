@@ -39,6 +39,7 @@ use crate::daemon::Daemon;
 use crate::failure::{self, Notifier};
 use crate::reading::Feed;
 use crate::report::{parts, status};
+use crate::settings::Settings;
 use crate::synced::Guard;
 use crate::tray::{TrayIcon, TrayValues, tray_push};
 use crate::{APP_ID, APP_NAME};
@@ -424,6 +425,7 @@ pub(crate) fn build_window(
     tray: Option<ksni::blocking::Handle<TrayIcon>>,
     daemon: Rc<Daemon>,
     feed: Rc<Feed>,
+    settings: Rc<Settings>,
     confirmations: Rc<Confirmations>,
 ) -> (adw::ApplicationWindow, Rc<Ui>) {
     let battery = battery::Group::build();
@@ -446,7 +448,7 @@ pub(crate) fn build_window(
         .map(|kind| add_tab(&stack, kind, &widgets_for))
         .collect();
 
-    let preferences = preferences::Group::build();
+    let preferences = preferences::Group::build(&settings);
 
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
@@ -512,7 +514,8 @@ pub(crate) fn build_window(
         confirmations,
     });
 
-    ui.preferences.attach(app, &window, &ui.confirmations);
+    ui.preferences
+        .attach(app, &window, &ui.confirmations, settings, ui.tray.clone());
     fill::attach(&window, &ui, empty);
 
     let resized_ui = ui.clone();

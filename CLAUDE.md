@@ -220,7 +220,12 @@ it and the non-obvious constraints.
   the rule both timers and subscriptions obey, that nothing repeats while its
   widget is off screen: `while_mapped` takes what `acquire` returns on map and
   drops it on unmap, so stopping is a `Drop` rather than something each caller
-  remembers. `about.rs` is the report and the dialog that renders it,
+  remembers. `raise.rs` is what the tray does to the app's windows, kept
+  apart from the GTK calls so it is testable without a window, and
+  `kwin.rs` with `kwin/` where the main window comes back to.
+  `about.rs` is the report and the dialog that renders it,
+  `settings.rs` the app's own preferences file, held once in `AppState`
+  since each save writes the whole file,
   `autostart.rs` the desktop entry whose path and content cannot be written
   apart, `failure.rs` how a failed daemon call is told — the sentence both
   tellings open with, the toast a window or dialog shows, and the notification a
@@ -395,7 +400,20 @@ it and the non-obvious constraints.
   "toggle" would invert whatever
   the app believed by the time it landed, which is the command-channel mistake
   above in its other form — there a widget's position stood in for the
-  command, here the gesture would.
+  command, here the gesture would. A click on the icon itself is the one
+  gesture, `IconClicked`, since only GTK knows whether the window is the
+  active one, which `raise.rs` decides. An event opening a window carries the
+  activation token the host sent, the only thing a Wayland compositor raises
+  a window for; without one the window is remapped and placed anew.
+- The main window comes back to where the user dragged it through a script
+  loaded into KWin, in a Plasma session on Wayland and nowhere else: an app
+  is told no position there, and a KWin window rule set to Remember forgets
+  it at logout. Once GTK offers apps KWin's session management protocol,
+  `kwin.rs`, its directory, `Keeper` in `main.rs` and the script's CI step
+  go. Until then, every path that maps the main window goes through
+  `prepare_place`, which nothing checks, so the script is loaded before
+  each mapping; the wait is bounded, and a KWin that refuses or stays
+  silent costs the position and never the window.
 - A setter skips a write already in place where a client's idea of the value
   can be stale. The skip belongs in the device's setter, after its argument
   check, rather than in a caller, asked of the closest thing to the truth

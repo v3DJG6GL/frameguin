@@ -47,6 +47,7 @@ CI rejects pull requests that fail any of these:
 cargo fmt --all --check
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
+node --test app/src/kwin/script.test.js   # the script KWin runs
 shellcheck install.sh packaging/*.sh
 ```
 

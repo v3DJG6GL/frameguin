@@ -26,12 +26,13 @@ use gtk4::gio;
 use gtk4::glib;
 
 pub(crate) use self::layers::style;
-use super::{Shell, collapse_when_narrow, headed};
+use super::{Asked, Shell, collapse_when_narrow, headed};
 use crate::confirm::{Confirmations, TurnOff};
 use crate::daemon::Daemon;
 use crate::failure;
 use crate::reading::{Feed, show_while_mapped};
 use crate::synced::Guard;
+use crate::tray::ActivationToken;
 
 /// The only way the window is opened.
 pub(crate) const ACTION: &str = "status";
@@ -67,18 +68,50 @@ impl Target {
     }
 }
 
-/// The action's parameter. No target opens the window on whatever it already
-/// shows, and a fresh window on its first row.
+/// The action's parameter: the target's name, whether the tray asked, and the
+/// token its host sent. The token travels in the parameter so that it reaches
+/// the window this one activation opens and no other.
 ///
-/// A string, empty for no target, rather than a maybe: the application's
-/// actions are exported over D-Bus, which has no maybe type.
+/// Strings empty for no target and no token, rather than maybes: the
+/// application's actions are exported over D-Bus, which has no maybe type.
+type Parameter = (String, bool, String);
+
+/// The action's parameter for a widget to open the window with. No target opens
+/// it on whatever it already shows, and a fresh window on its first row.
 pub(crate) fn target(target: Option<Target>) -> glib::Variant {
-    target.map_or("", Target::name).to_variant()
+    parameter(target, &Asked::InWindow)
 }
 
-fn targeted(parameter: Option<&glib::Variant>) -> Option<Target> {
-    let name = parameter?.str()?;
+/// The action's parameter for the tray's event loop.
+pub(crate) fn target_from_tray(target: Target, token: Option<ActivationToken>) -> glib::Variant {
+    parameter(Some(target), &Asked::InTray(token))
+}
+
+fn parameter(target: Option<Target>, asked: &Asked) -> glib::Variant {
+    let name = target.map_or("", Target::name).to_owned();
+    let parameter: Parameter = match asked {
+        Asked::InWindow => (name, false, String::new()),
+        Asked::InTray(token) => {
+            let token = token.as_ref().map_or("", ActivationToken::as_str);
+            (name, true, token.to_owned())
+        }
+    };
+    parameter.to_variant()
+}
+
+fn targeted(name: &str) -> Option<Target> {
     Target::ALL.into_iter().find(|target| target.name() == name)
+}
+
+/// The name still to be read by [`targeted`], in the window that settles it.
+fn asked(parameter: &glib::Variant) -> Option<(String, Asked)> {
+    let (name, from_tray, token) = parameter.get::<Parameter>()?;
+    let asked = if from_tray {
+        Asked::InTray(ActivationToken::new(token))
+    } else {
+        Asked::InWindow
+    };
+    Some((name, asked))
 }
 
 pub(super) fn action(
@@ -90,10 +123,13 @@ pub(super) fn action(
         build(shell, window, &daemon, &feed, &confirmations)
     };
     gio::ActionEntry::builder(ACTION)
-        .parameter_type(Some(glib::VariantTy::STRING))
+        .parameter_type(Some(&Parameter::static_variant_type()))
         .activate(move |app: &adw::Application, _, parameter| {
-            let window = super::open(app, ACTION, TITLE, (760, 700), &fill);
-            let _ = window.activate_action(&format!("{ACTION}.{SELECT}"), parameter);
+            let Some((name, asked)) = parameter.and_then(asked) else {
+                return;
+            };
+            let window = super::open(app, &asked, ACTION, TITLE, (760, 700), &fill);
+            let _ = window.activate_action(&format!("{ACTION}.{SELECT}"), Some(&name.to_variant()));
         })
         .build()
 }
@@ -111,7 +147,9 @@ fn build(
 
     let select = gio::SimpleAction::new(SELECT, Some(glib::VariantTy::STRING));
     let selecting = sidebar.clone();
-    select.connect_activate(move |_, parameter| selecting.select(targeted(parameter)));
+    select.connect_activate(move |_, parameter| {
+        selecting.select(parameter.and_then(glib::Variant::str).and_then(targeted));
+    });
     let actions = gio::SimpleActionGroup::new();
     actions.add_action(&select);
     window.insert_action_group(ACTION, Some(&actions));
@@ -527,5 +565,39 @@ impl Sidebar {
         self.titled.set_title(&title);
         self.heading.set_title(&self.sections.borrow()[section.0]);
         self.heading.set_subtitle(&title);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_back(parameter: &glib::Variant) -> (Option<Target>, Asked) {
+        let (name, asked) = asked(parameter).unwrap();
+        (targeted(&name), asked)
+    }
+
+    #[test]
+    fn a_window_asks_with_no_token() {
+        for sent in [None, Some(Target::Battery), Some(Target::Charger)] {
+            let (read, asked) = read_back(&target(sent));
+            assert!(read == sent);
+            assert!(matches!(asked, Asked::InWindow));
+        }
+    }
+
+    #[test]
+    fn the_token_a_host_sent_crosses_the_action() {
+        let token = ActivationToken::new("kwin-1".to_owned());
+        let (read, asked) = read_back(&target_from_tray(Target::Charger, token));
+        assert!(read == Some(Target::Charger));
+        assert!(matches!(asked, Asked::InTray(Some(token)) if token.as_str() == "kwin-1"));
+    }
+
+    #[test]
+    fn a_tray_with_no_token_is_still_told_from_a_window() {
+        let (read, asked) = read_back(&target_from_tray(Target::Battery, None));
+        assert!(read == Some(Target::Battery));
+        assert!(matches!(asked, Asked::InTray(None)));
     }
 }

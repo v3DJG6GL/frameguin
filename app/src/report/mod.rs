@@ -25,7 +25,9 @@ use frameguin_contract::DeviceError;
 use crate::confirm::Confirmations;
 use crate::daemon::Daemon;
 use crate::failure;
+use crate::raise;
 use crate::reading::Feed;
+use crate::tray::ActivationToken;
 
 /// Every report's action, for the application to register together. An
 /// action rather than a handler on either caller because the tray, which
@@ -54,6 +56,17 @@ impl Shell {
     }
 }
 
+/// Where a report was asked for, which decides how it can be brought to the
+/// front.
+enum Asked {
+    /// GTK obtains a token of its own out of the click in one of the app's
+    /// windows.
+    InWindow,
+    /// The compositor saw no click in the app, so the host's token is all
+    /// there is.
+    InTray(Option<ActivationToken>),
+}
+
 /// The action that opens one report, for a report whose action carries no
 /// target.
 fn entry<W: IsA<gtk::Widget>>(
@@ -64,7 +77,7 @@ fn entry<W: IsA<gtk::Widget>>(
 ) -> gio::ActionEntry<adw::Application> {
     gio::ActionEntry::builder(action)
         .activate(move |app: &adw::Application, _, _| {
-            open(app, action, title, size, &fill);
+            open(app, &Asked::InWindow, action, title, size, &fill);
         })
         .build()
 }
@@ -76,6 +89,7 @@ fn entry<W: IsA<gtk::Widget>>(
 /// name one.
 fn open<W: IsA<gtk::Widget>>(
     app: &adw::Application,
+    asked: &Asked,
     action: &'static str,
     title: &'static str,
     size: (i32, i32),
@@ -86,7 +100,7 @@ fn open<W: IsA<gtk::Widget>>(
         .into_iter()
         .find(|window| window.widget_name() == action)
     {
-        open.present();
+        present(&open, asked);
         return open;
     }
     let (width, height) = size;
@@ -106,8 +120,16 @@ fn open<W: IsA<gtk::Widget>>(
     );
     toasts.set_child(Some(&content));
     window.set_content(Some(&toasts));
-    window.present();
-    window.upcast()
+    let window = window.upcast();
+    present(&window, asked);
+    window
+}
+
+fn present(window: &gtk::Window, asked: &Asked) {
+    match asked {
+        Asked::InWindow => window.present(),
+        Asked::InTray(token) => raise::open(window, token.as_ref()),
+    }
 }
 
 /// The window carries no titlebar of its own, so its controls sit in this

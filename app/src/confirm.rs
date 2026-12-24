@@ -2,15 +2,15 @@
 //! not expect, and which of those questions the user has hidden.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
-use std::{fs, io};
+use std::io;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use frameguin_model::deck::DeckLoad;
 use frameguin_modelview::chassis::force_off_warning;
 use gtk4 as gtk;
-use gtk4::glib;
 
+use crate::settings::Settings;
 use crate::synced::Guard;
 
 const GROUP: &str = "hidden-confirmations";
@@ -60,23 +60,14 @@ impl TurnOff {
 type Changed = dyn Fn(bool);
 
 pub(crate) struct Confirmations {
-    path: PathBuf,
-    file: glib::KeyFile,
+    settings: Rc<Settings>,
     changed: RefCell<Option<Box<Changed>>>,
 }
 
 impl Confirmations {
-    pub(crate) fn load() -> Self {
-        Self::at(glib::user_config_dir().join("frameguin/preferences.ini"))
-    }
-
-    /// A file that is missing or unreadable hides nothing.
-    fn at(path: PathBuf) -> Self {
-        let file = glib::KeyFile::new();
-        let _ = file.load_from_file(&path, glib::KeyFileFlags::KEEP_COMMENTS);
+    pub(crate) fn new(settings: Rc<Settings>) -> Self {
         Self {
-            path,
-            file,
+            settings,
             changed: RefCell::default(),
         }
     }
@@ -116,36 +107,36 @@ impl Confirmations {
     }
 
     fn hidden(&self, what: TurnOff) -> bool {
-        self.file.boolean(GROUP, what.key()).unwrap_or(false)
+        self.settings
+            .file()
+            .boolean(GROUP, what.key())
+            .unwrap_or(false)
     }
 
     fn hide(&self, what: TurnOff) -> io::Result<()> {
-        self.file.set_boolean(GROUP, what.key(), true);
+        self.settings.file().set_boolean(GROUP, what.key(), true);
         self.save()
     }
 
     /// Has every question asked again.
     pub(crate) fn reset(&self) -> io::Result<()> {
         // Fails only where nothing is hidden.
-        let _ = self.file.remove_group(GROUP);
+        let _ = self.settings.file().remove_group(GROUP);
         self.save()
     }
 
     /// Calls `changed` with whether any question is hidden, now and on every
     /// change, in place of the last one given.
     pub(crate) fn watch(&self, changed: impl Fn(bool) + 'static) {
-        changed(self.file.has_group(GROUP));
+        changed(self.settings.file().has_group(GROUP));
         self.changed.replace(Some(Box::new(changed)));
     }
 
     fn save(&self) -> io::Result<()> {
         if let Some(changed) = &*self.changed.borrow() {
-            changed(self.file.has_group(GROUP));
+            changed(self.settings.file().has_group(GROUP));
         }
-        if let Some(directory) = self.path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        self.file.save_to_file(&self.path).map_err(io::Error::other)
+        self.settings.save()
     }
 }
 
@@ -157,6 +148,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{Confirmations, TurnOff};
+    use crate::settings::Settings;
 
     struct Config(PathBuf);
 
@@ -167,8 +159,12 @@ mod tests {
             Self(directory)
         }
 
+        fn settings(&self) -> Rc<Settings> {
+            Rc::new(Settings::at(self.0.join("frameguin/preferences.ini")))
+        }
+
         fn load(&self) -> Confirmations {
-            Confirmations::at(self.0.join("frameguin/preferences.ini"))
+            Confirmations::new(self.settings())
         }
     }
 
@@ -215,5 +211,16 @@ mod tests {
         assert_eq!(heard.get(), Some(true));
         confirmations.reset().unwrap();
         assert_eq!(heard.get(), Some(false));
+    }
+
+    #[test]
+    fn hiding_a_question_keeps_the_tray_icon_chosen_beside_it() {
+        let config = Config::new("shared");
+        let settings = config.settings();
+        let confirmations = Confirmations::new(settings.clone());
+        settings.set_colored_tray_icon(true).unwrap();
+        confirmations.hide(TurnOff::Port).unwrap();
+        confirmations.reset().unwrap();
+        assert!(config.settings().colored_tray_icon());
     }
 }
