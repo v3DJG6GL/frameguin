@@ -1,6 +1,6 @@
 //! The haptic touchpad's transport, over the pad's own HID reports rather
-//! than through the EC: `framework_lib` makes the writes, and the firmware
-//! version is a register read made here.
+//! than through the EC: its two settings and the register read behind its
+//! firmware version.
 //!
 //! What the device needs of it is [`HapticPad`]; [`Hid`] is the pad itself.
 //! Both settings are write-only: the pad answers `GET_FEATURE` on their
@@ -18,6 +18,13 @@ use framework_lib::touchpad::{self, ClickForce};
 /// pads.
 const HAPTIC_PIDS: [u16; 1] = [0x1343];
 
+/// The settings' feature reports, restated because `framework_lib` keeps its
+/// own private. Its setters cannot stand in for them: they open the first
+/// device with a touchpad usage, which a receiver for wireless input devices
+/// can declare too.
+const HAPTIC_INTENSITY_REPORT_ID: u8 = 0x09;
+const CLICK_FORCE_REPORT_ID: u8 = 0x08;
+
 /// What the pad ships with, there being no readback to ask instead.
 pub(crate) const DEFAULT_CLICK_FORCE: contract::ClickForce = contract::ClickForce::Medium;
 
@@ -33,12 +40,33 @@ pub(crate) struct Hid;
 
 impl HapticPad for Hid {
     fn set_haptic_intensity(&self, percent: u8) -> DeviceResult<()> {
-        touchpad::set_haptic_intensity(percent).map_err(device_error)
+        send(&haptic_intensity_report(percent))
     }
 
     fn set_click_force(&self, force: contract::ClickForce) -> DeviceResult<()> {
-        touchpad::set_click_force(click_force(force)).map_err(device_error)
+        send(&click_force_report(force))
     }
+}
+
+/// Sends the pad a feature report.
+///
+/// Walks the bus for every write: the pad's node can change while the daemon
+/// runs, and the one detection found could by then be another device's.
+fn send(report: &[u8]) -> DeviceResult<()> {
+    let hid = hidapi::HidApi::new().map_err(device_error)?;
+    let pad = haptic_pad(&hid)
+        .ok_or_else(|| DeviceError::Failed("no haptic touchpad on the HID bus".into()))?;
+    pad.open_device(&hid)
+        .and_then(|device| device.send_feature_report(report))
+        .map_err(device_error)
+}
+
+fn haptic_intensity_report(percent: u8) -> [u8; 2] {
+    [HAPTIC_INTENSITY_REPORT_ID, percent]
+}
+
+fn click_force_report(force: contract::ClickForce) -> [u8; 2] {
+    [CLICK_FORCE_REPORT_ID, click_force(force) as u8]
 }
 
 fn device_error(error: impl std::fmt::Display) -> DeviceError {
@@ -52,7 +80,11 @@ fn device_error(error: impl std::fmt::Display) -> DeviceError {
 /// daemon has more than one device to look for.
 pub(crate) fn haptic_pad(hid: &hidapi::HidApi) -> Option<&hidapi::DeviceInfo> {
     hid.device_list()
-        .find(|dev| dev.vendor_id() == touchpad::PIX_VID && HAPTIC_PIDS.contains(&dev.product_id()))
+        .find(|dev| is_haptic_pad(dev.vendor_id(), dev.product_id()))
+}
+
+fn is_haptic_pad(vendor_id: u16, product_id: u16) -> bool {
+    vendor_id == touchpad::PIX_VID && HAPTIC_PIDS.contains(&product_id)
 }
 
 // Where fwupd's `pixart-tp` plugin reads the firmware version.
@@ -100,6 +132,32 @@ pub(crate) fn contract_click_force(code: u8) -> Option<contract::ClickForce> {
 
 #[cfg(test)]
 mod tests {
+    use frameguin_contract::ClickForce as Force;
+    use framework_lib::touchpad::PIX_VID;
+
+    const PAD: (u16, u16) = (PIX_VID, 0x1343);
+    const RECEIVER_WITH_A_TOUCHPAD_USAGE: (u16, u16) = (0x046D, 0xC548);
+    const PAD_WITHOUT_HAPTICS: (u16, u16) = (PIX_VID, 0x0274);
+
+    #[test]
+    fn the_pad_is_chosen_past_other_touchpads_listed_first() {
+        let bus = [RECEIVER_WITH_A_TOUCHPAD_USAGE, PAD_WITHOUT_HAPTICS, PAD];
+        assert_eq!(
+            bus.into_iter()
+                .find(|&(vendor, product)| super::is_haptic_pad(vendor, product)),
+            Some(PAD)
+        );
+    }
+
+    #[test]
+    fn each_setting_is_its_report_id_and_one_byte() {
+        assert_eq!(super::haptic_intensity_report(75), [0x09, 75]);
+        assert_eq!(
+            Force::ALL.map(super::click_force_report),
+            [[0x08, 1], [0x08, 2], [0x08, 3]]
+        );
+    }
+
     #[test]
     fn the_version_is_the_two_registers_low_byte_first() {
         assert_eq!(super::version(0x10, 0x13), "1310");
