@@ -130,6 +130,12 @@ struct Blinking {
 }
 
 impl Lead {
+    /// Whether the switch is in force: one kept from a boot whose kernel had
+    /// the node has nothing to blink with on one that has not.
+    fn on(&self) -> bool {
+        self.leds.controllable() && self.enabled.current().unwrap_or(false)
+    }
+
     /// Whether the user's Off is in force, whatever phase a blink has the
     /// LED in.
     fn dark(&self, blinking: &Blinking) -> bool {
@@ -298,7 +304,7 @@ impl Blink {
     /// Whether the switch is on, for whoever decides to listen for the
     /// reader at all.
     pub fn enabled(&self) -> bool {
-        self.0.enabled.current().unwrap_or(false)
+        self.0.on()
     }
 
     /// Has `wake` called each time the switch is set; only the first call
@@ -318,7 +324,7 @@ impl Blink {
     pub fn follow(&self, schedule: &mut Schedule, now: Instant) -> DeviceResult<()> {
         let lead = &self.0;
         let mut blinking = lead.writing.lock_blocking();
-        if !lead.enabled.current().unwrap_or(false) {
+        if !lead.on() {
             schedule.switched_off();
             return lead.hand_back(&mut blinking);
         }
@@ -464,7 +470,7 @@ impl PowerLedControl for PowerLed {
     }
 
     async fn fingerprint_blink(&self) -> DeviceResult<bool> {
-        Ok(self.lead.enabled.current().unwrap_or(false))
+        Ok(self.lead.on())
     }
 
     /// Validated against the node rather than the offer, which also weighs
@@ -646,6 +652,29 @@ mod tests {
             Err(DeviceError::NotSupported(_))
         ));
         assert_eq!(ready(led.fingerprint_blink()), Ok(false));
+    }
+
+    #[test]
+    fn a_switch_kept_from_a_boot_with_a_node_holds_nothing_on_one_without() {
+        let store = Arc::new(Memory::default());
+        let mirrors = mirrors(&store, None, None);
+        let Bench { led, .. } = over_mirrors(&FULL, &mirrors);
+        ready(led.set_fingerprint_blink(true)).unwrap();
+        let no_node = Machine {
+            node: false,
+            ..FULL
+        };
+        let Bench { led, log, .. } = over_mirrors(&no_node, &mirrors);
+        let blink = led.blink();
+        assert!(!blink.enabled());
+        assert_eq!(ready(led.fingerprint_blink()), Ok(false));
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, Instant::now()).unwrap();
+        assert_eq!(store.get(KEY_BLINKING), None);
+        ready(led.set_level(PowerLedLevel::Low)).unwrap();
+        ready(led.set_brightness(20)).unwrap();
+        assert_eq!(writes(&log), ["level Low", "percent 20"]);
     }
 
     #[test]
