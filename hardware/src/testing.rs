@@ -1156,7 +1156,6 @@ pub fn fans(spinning: &[u16]) -> Vec<u16> {
     words
 }
 
-/// An EC answering every thermal read, one of its sensors unpowered.
 /// A write [`Vents`] took for one fan.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FanWrite {
@@ -1164,6 +1163,7 @@ pub enum FanWrite {
     Auto(u8),
 }
 
+/// An EC answering every thermal read, one of its sensors unpowered.
 pub struct Vents {
     /// The memmap's sensor bytes, which a test can move between reads.
     pub sensors: Mutex<Vec<u8>>,
