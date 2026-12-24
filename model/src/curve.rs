@@ -68,9 +68,9 @@ pub fn remove(curve: &mut FanCurve, index: usize) -> bool {
     true
 }
 
-/// The speed the daemon asks for at each whole °C the curve spans, coolest
-/// first: what the curve asks for between its points as much as at them.
-pub fn speeds(curve: &FanCurve) -> impl Iterator<Item = (u8, u8)> + '_ {
+/// What the curve asks for at each whole °C it spans, coolest first, between
+/// its points as much as at them.
+fn speeds(curve: &FanCurve) -> impl Iterator<Item = (u8, u8)> + '_ {
     (0..=MAX_CURVE_CELSIUS).map(|celsius| (celsius, curve.percent_at(i32::from(celsius))))
 }
 
