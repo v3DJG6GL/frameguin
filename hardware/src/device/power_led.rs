@@ -181,6 +181,17 @@ impl Lead {
         None
     }
 
+    /// Ends a run dark, answering whom it held the LED for; the record
+    /// stays, the LED being held still.
+    fn end_dark(&self, blinking: &mut Blinking) -> DeviceResult<Option<Holder>> {
+        let Some(holder) = blinking.holder else {
+            return Ok(None);
+        };
+        self.leds.darken()?;
+        blinking.holder = None;
+        Ok(Some(holder))
+    }
+
     fn may_start(blinking: &Blinking, now: Instant) -> bool {
         !blinking.stopped && blinking.paused_until.is_none_or(|until| now >= until)
     }
@@ -292,6 +303,32 @@ impl PowerLed {
         leds.release().map_err(|e| {
             DeviceError::Failed(format!("the EC took the write but the LED stays off: {e}"))
         })
+    }
+
+    /// Makes `write`, the EC's, in the order a change out of Off takes, a
+    /// run ending dark first: handed back before the write, the LED would
+    /// be relit at the old level until the EC applied the new one.
+    async fn write_through(
+        &self,
+        blinking: &mut Blinking,
+        write: impl FnOnce() -> DeviceResult<()>,
+    ) -> DeviceResult<()> {
+        let ended = self.lead.end_dark(blinking)?;
+        if let Err(e) = write() {
+            blinking.holder = ended;
+            let _ = self.lead.hand_back(blinking);
+            return Err(e);
+        }
+        let released = self.release().await;
+        if ended.is_some() {
+            // The EC's once it has the new level, whoever the run took it
+            // from, so a refused release is tried again rather than read
+            // as Off.
+            let owed = released.is_err().then_some(Holder::Ec);
+            blinking.holder = owed;
+            self.lead.record.set(owed.as_ref());
+        }
+        released
     }
 }
 
@@ -427,7 +464,7 @@ impl PowerLedControl for PowerLed {
     }
 
     /// The one path to the LED, and the order a change out of Off has to be
-    /// made in: a blink handed back, the level, then the LED handed back. The
+    /// made in: a blink ended dark, the level, then the LED handed back. The
     /// release lives here rather than in each caller's memory of it, since
     /// an EC-driven write that skipped it would never be seen.
     async fn set_level(&self, level: PowerLedLevel) -> DeviceResult<()> {
@@ -446,9 +483,8 @@ impl PowerLedControl for PowerLed {
             self.lead.record.set(None);
             None
         } else {
-            self.lead.hand_back(&mut blinking)?;
-            self.ec.set_power_led_level(level)?;
-            self.release().await?;
+            self.write_through(&mut blinking, || self.ec.set_power_led_level(level))
+                .await?;
             Some(Brightness::Level(level))
         };
         self.wanted.set(wanted.as_ref());
@@ -458,9 +494,8 @@ impl PowerLedControl for PowerLed {
     async fn set_brightness(&self, percent: u8) -> DeviceResult<()> {
         Self::check_brightness(percent)?;
         let mut blinking = self.lead.writing.lock().await;
-        self.lead.hand_back(&mut blinking)?;
-        self.ec.set_power_led_percentage(percent)?;
-        self.release().await?;
+        self.write_through(&mut blinking, || self.ec.set_power_led_percentage(percent))
+            .await?;
         self.wanted.set(Some(&Brightness::Percent(percent)));
         Ok(())
     }
@@ -731,9 +766,59 @@ mod tests {
         async_io::block_on(led.set_level(PowerLedLevel::Low)).unwrap();
         blink.follow(&mut schedule, t0 + PHASE).unwrap();
         blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
-        assert_eq!(writes(&log), ["lit", "darken", "release", "level Low"]);
+        assert_eq!(writes(&log), ["lit", "darken", "level Low", "release"]);
         assert_eq!(store.get(KEY_BLINKING), None);
         assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::Low)));
+    }
+
+    #[test]
+    fn a_percentage_written_during_a_blink_lands_before_the_led_is_released() {
+        let (Bench { led, log, .. }, store) = switched_on(&FULL);
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        led.blink().follow(&mut schedule, Instant::now()).unwrap();
+        async_io::block_on(led.set_brightness(20)).unwrap();
+        assert_eq!(writes(&log), ["lit", "darken", "percent 20", "release"]);
+        assert_eq!(store.get(KEY_BLINKING), None);
+        assert_eq!(ready(led.brightness()), Ok((20, PowerLedLevel::Custom)));
+    }
+
+    #[test]
+    fn a_level_the_ec_refuses_during_a_blink_hands_the_led_back() {
+        let (Bench { led, log, .. }, store) = switched_on(&Machine {
+            refusing: Refusing::Ec,
+            ..FULL
+        });
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        led.blink().follow(&mut schedule, Instant::now()).unwrap();
+        assert!(ready(led.set_level(PowerLedLevel::Low)).is_err());
+        assert_eq!(writes(&log), ["lit", "darken", "darken", "release"]);
+        assert_eq!(store.get(KEY_BLINKING), None);
+        assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::High)));
+    }
+
+    #[test]
+    fn a_release_refused_after_a_level_written_during_a_blink_is_owed_to_the_ec() {
+        let (
+            Bench {
+                led, refusing, log, ..
+            },
+            store,
+        ) = switched_on(&FULL);
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        refusing.release.store(true, Ordering::Relaxed);
+        assert!(async_io::block_on(led.set_level(PowerLedLevel::Low)).is_err());
+        assert_eq!(store.get(KEY_BLINKING).as_deref(), Some("ec"));
+        assert_eq!(ready(led.brightness()), Ok((55, PowerLedLevel::Low)));
+        refusing.release.store(false, Ordering::Relaxed);
+        schedule.hear(touched());
+        blink.follow(&mut schedule, t0 + PHASE).unwrap();
+        assert_eq!(writes(&log).last().map(String::as_str), Some("release"));
+        assert_eq!(store.get(KEY_BLINKING), None);
     }
 
     #[test]
