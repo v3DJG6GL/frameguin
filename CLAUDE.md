@@ -287,10 +287,14 @@ it and the non-obvious constraints.
   part's identity comes from — `sbs.rs` the pack's own registers and what
   their words mean, apart from `ec.rs` so the decoding is testable without
   an EC and `ec.rs` stays every EC call and nothing else —
-  `thermal.rs` what the memmap's thermal bytes and the threshold and fan
-  duty commands mean, apart from `ec.rs` for the same reason —
+  `thermal.rs` what the memmap's thermal bytes and the threshold, fan
+  duty and target speed commands mean, apart from `ec.rs` for the same
+  reason —
   `fan_start.rs` which sensors' fan starts move, how far, and which shift
   the EC holds, apart from the device for the same reason —
+  `fan_curve.rs` each board's fan speeds, the speed a curve asks for and
+  the step a tick takes toward it, apart from the device for the same
+  reason —
   `ec_log.rs` what the uptime command says of the EC's restarts and the
   power-offs it forced, apart from `ec.rs` for the same reason —
   `blink.rs` when a waiting reader has the power LED lit or dark, apart from
@@ -327,11 +331,15 @@ it and the non-obvious constraints.
   a closed module keeps `pub` only where a public signature elsewhere
   carries it, which is the role traits and what `testing` spells in its
   own. `ec.rs` is every EC call, its lock discipline stated in its own
-  module doc. The fingerprint blink's switch holds off the daemon's idle
-  exit, a policy only a running daemon carries out where every other
-  setting is a value the hardware holds: `daemon/src/fingerprint.rs`
-  carries it out on threads of its own, a host command stalling the bus's
-  executor, and `daemon/src/stop.rs` hands the LED back on a stop signal.
+  module doc. The fingerprint blink's switch and a followed fan curve hold
+  off the daemon's idle exit, each a policy only a running daemon carries
+  out where every other setting is a value the hardware holds:
+  `daemon/src/fingerprint.rs` and `daemon/src/curve.rs` carry them out on
+  threads of their own, a host command stalling the bus's executor, and
+  `daemon/src/stop.rs` hands back what they hold on a stop signal. The EC
+  holds a fan's last speed, so a daemon killed or crashed hands it back
+  too, through its service's `ExecStopPost=` running the binary with
+  `--hand-back-fans`, which opens no bus.
   `daemon/src/main.rs` keeps the
   idle exit, and `daemon/src/root.rs` the `Daemon` object with the root
   interface and the serving of every device `detect()` found, where the
@@ -350,8 +358,8 @@ it and the non-obvious constraints.
   around it. The `Sink` it reports into decides the report's form: a toast
   where the window is on screen, otherwise a desktop notification for a
   refusal; a window closed to the tray is left alone and reloads its rows
-  when next shown. Controls the tray cannot set (the touchpad, the fan, the USB-C ports, the
-  input deck) write inline
+  when next shown. Controls the tray cannot set (the touchpad, the USB-C
+  ports, the input deck) write inline
   in their handler — one caller needs no shared function, and giving it one
   would be ceremony. Either way a handler answers `window/widgets.rs`, or
   `synced.rs` for a widget a report window writes from too, with its write
@@ -380,30 +388,40 @@ it and the non-obvious constraints.
   same kind — so each re-reads after every write rather than capturing
   anything. The input deck's mode re-reads too: its combo is set from the
   deck's state, and "always off" is a claim about whether the touchpad
-  works. The fan re-reads as well: a write that fails midway leaves some
-  sensors moved and others not, which is neither the prior value nor the
-  one asked for. Everything else here would have to capture a value before the
-  write or re-read after it, for a stale row that outlives nothing worse
+  works. The fan re-reads as well: a start write that fails midway leaves
+  some sensors moved and others not, which is neither the prior value nor
+  the one asked for, and the curve switch is fed besides, any client of
+  the daemon being able to move it. The curve editor is the
+  exception to the widget carrying the choice, with a draft of its own
+  until Apply lands. Everything else here would have to capture a value
+  before the write or re-read after it, for a stale row that outlives nothing worse
   than the next reload.
-- Turning off what the user may miss — an LED, a USB-C port or the input
-  deck — asks first, in a dialog saying what goes with it: an LED takes
-  its warnings along, a port stays off through a restart and looks broken,
-  the deck on a Laptop 16 takes the keyboard that would undo it. Only the
-  turning off asks, so nothing stands between the user and putting it
-  back. `confirm.rs` holds the dialog and which of the questions the user
-  has hidden, one record per control, since hiding the LED's says nothing
+- Turning off what the user may miss — an LED, a USB-C port, the input
+  deck or the firmware's own fan logic — asks first, in a dialog saying
+  what goes with it: an LED takes its warnings along, a port stays off
+  through a restart and looks broken, the deck on a Laptop 16 takes the
+  keyboard that would undo it, and a Frameguin fan curve leaves a fan at
+  its last speed if Frameguin stops, and slows or switches off a laptop it
+  runs too low. Only the turning off asks — for the fan, the switch to a
+  curve — so nothing stands between the user and putting it back.
+  `confirm.rs` holds the dialog and which of the questions the user has
+  hidden, one record per control, since hiding the LED's says nothing
   of the deck's; Preferences brings them all back at once. The record is
   the app's own, kept in the user's config directory; the daemon knows
   nothing of it, and polkit stays the authorization. Nothing checks that a
   handler asks.
 - The tray holds what gets changed on the move or several times a day — the
-  charging, the touchscreen — and leaves a setting picked once and kept, such
-  as an LED's level, to the window. It offers one item per control, not
+  charging, the fan, the touchscreen — and leaves a setting picked once and
+  kept, such as an LED's level, to the window. It offers one item per control, not
   per value, and every item takes the same shape: a submenu over the states
   it offers, named after the one in force. A value dialled in from the window
   is not among them, so no row is marked, and the title spells the raw value
   instead — a menu that said nothing about a limit set from the window would
-  be worse than one naming a row it cannot mark. Two-state controls go through
+  be worse than one naming a row it cannot mark. The fan's item follows the
+  curve switch, which stays in the window behind its question: the starts
+  while the EC runs the fan, the shapes and the user's last curve, which
+  `recent.rs` keeps, while a curve does — and a curve row clicked after the
+  switch went off writes nothing. Two-state controls go through
   the same shape rather than drawing a checkmark; `touchscreen_item` carries
   why. What a row sends is a *state*, never a gesture: a click saying only
   "toggle" would invert whatever
@@ -603,8 +621,11 @@ the product it was read from.
   after `multi-user.target`, which waits on the oneshot. The fingerprint
   blink's watch, a policy rather than a wanted value, is taken up on every
   start where its switch is on: watching writes nothing until a reader waits,
-  and the unit's call at boot, resume and install starts one. Re-asserting a
-  value in force costs nothing, so the call needs no record of having run.
+  and the unit's call at boot, resume and install starts one. A fan curve
+  is a policy too, taken up on every start where its switch is on: the EC
+  holds nothing of it after a boot, a resume or a hand-back, so a start
+  that left the fan to the EC would make the switch a false claim.
+  Re-asserting a value in force costs nothing, so the call needs no record of having run.
   Recording happens only while the switch is on and switching it off drops
   every wanted value, so the store holds a wanted value exactly while the
   switch is on. Switching it on records what each device finds in force,
@@ -615,9 +636,10 @@ the product it was read from.
   and keeping a mirror true is not the switch's to decide, a mirror being
   a claim about the hardware rather than a wanted value. A pad nothing set
   here is left as the other system left it.
-- A blinking power LED is handed back before a sleep:
+- A blinking power LED and a followed fan curve are handed back before a
+  sleep, the EC holding a fan's speed through modern standby:
   `frameguin-sleep.service`, ordered before `sleep.target`, calls
-  `PrepareSleep` on a daemon already up, and no blink starts until the
+  `PrepareSleep` on a daemon already up, and neither starts again until the
   next `Restore`, whatever the restore switch says, or for a minute where
   none comes.
 - What the pack is asked directly falls into two groups, and the split is why

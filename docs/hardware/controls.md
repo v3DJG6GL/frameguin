@@ -30,6 +30,7 @@ section marks its finding untested, means exactly that.
 | [Touchscreen, pad route](touchscreen.md#persistence) | **Lost** | **Lost** | not a case |
 | [Touchscreen, panel route](touchscreen.md#persistence) | Unknown | Unknown | Unknown |
 | [Fan start](thermal.md#persistence) | Kept | Kept | **Lost** |
+| [Fan curve](thermal.md#handing-the-fan-back) | Kept | Kept | Kept |
 | [USB-C port enable](usb-c.md#persistence) | Kept | Kept | **Lost** |
 | [Input deck mode](chassis.md#persistence) | Kept | Kept | **Lost** |
 

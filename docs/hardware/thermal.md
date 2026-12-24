@@ -1,10 +1,14 @@
 # Temperature sensors and fans over the EC
 
-The temperature sensors, fans and their thresholds, and the one thing set:
-[where the fan starts](#where-the-fan-starts). The EC calls are
-`hardware/src/ec.rs`; the decoding is `hardware/src/thermal.rs` and the rules
-for moving a start `hardware/src/fan_start.rs`, apart from `ec.rs` so they
-are testable without an EC; the device is `hardware/src/device/thermal.rs`.
+The temperature sensors, fans and their thresholds, and the two things set:
+[where the fan starts](#where-the-fan-starts) under the EC's own logic, and
+[a curve the daemon runs the fan along](#a-frameguin-fan-curve) in its
+place. The EC calls are `hardware/src/ec.rs`; the decoding is
+`hardware/src/thermal.rs`, the rules for moving a start
+`hardware/src/fan_start.rs` and what speed a curve asks for and the step a
+tick takes toward it `hardware/src/fan_curve.rs`, apart from `ec.rs` so they
+are testable without an EC; the device is `hardware/src/device/thermal.rs`,
+and the thread a curve is followed on `daemon/src/curve.rs`.
 [Fan control](#fan-control) is what the EC does with them on its own.
 
 Each section holds what the EC tree or this code establishes, then under
@@ -20,6 +24,10 @@ Every heading in the file appears here.
 - [Fan duty](#fan-duty)
 - [Fan control](#fan-control)
   - [Fan limits by board](#fan-limits-by-board)
+- [A Frameguin fan curve](#a-frameguin-fan-curve)
+  - [A target speed rather than a duty](#a-target-speed-rather-than-a-duty)
+  - [What a curve follows](#what-a-curve-follows)
+  - [Handing the fan back](#handing-the-fan-back)
 - [Sensor names](#sensor-names)
 - [The processor die's ceiling](#the-processor-dies-ceiling)
 - [Thresholds](#thresholds)
@@ -163,6 +171,124 @@ together under load:
 - Consequence: the target is the highest percentage put through the stock
   mapping, and the fan runs close to it.
 
+## A Frameguin fan curve
+
+A curve is the user's percentage at each temperature in place of the stock
+logic's, put through the same mapping: the daemon sends every fan the
+target speed `fan_percent_to_rpm` would give the percentage, with the
+board's limits from the [table above](#fan-limits-by-board). It is offered
+where the [fan start](#where-the-fan-starts) is, which is the boards with
+the stock logic, and where the firmware offers version 1 of both commands
+below (`Ec::offers`, the probe for a write-only control). The start stays in
+the EC while a curve runs, for the EC's logic to start from once the fan is
+handed back.
+
+A curve reaches 100 % by 100 °C, which the daemon refuses a curve without:
+the processor die, the hottest sensor on these boards,
+[reads no higher](#the-processor-dies-ceiling) on `sakura`, and a curve
+whose top sits above the hottest a sensor reads never runs the fan at full
+speed.
+
+### A target speed rather than a duty
+
+Two host commands take a fan from the EC's own logic and hand it back, both
+handled in `common/fan.c`:
+
+| Command | Handler | Versions |
+|---|---|---|
+| `EC_CMD_PWM_SET_FAN_TARGET_RPM` (`0x0021`) | `hc_pwm_set_fan_target_rpm` | 0 for every fan, 1 for the one `fan_idx` names |
+| `EC_CMD_THERMAL_AUTO_FAN_CTRL` (`0x0052`) | `hc_thermal_auto_fan_ctrl` | 0 for every fan, 1 for one, 2 adding a get of `is_auto` |
+
+- The target handler turns thermal control off for the fan
+  (`set_thermal_control_enabled(fan, 0)`), enables it for a nonzero target,
+  puts it in RPM mode and sets the target. The same closed loop the stock
+  logic drives then holds the fan at it, starting a stopped fan by itself,
+  and a target of 0 stops the fan.
+- `fan_set_rpm_target` in `zephyr/shim/src/fan.c` holds a nonzero target to
+  `rpm_min` and `rpm_max`. `chip/mchp/fan.c`, which `hx20` and `hx30` build,
+  holds it to neither, so the daemon holds the target to the board's limits
+  itself.
+- `thermal_control` in `common/thermal.c` still applies warn, high and halt
+  to a fan out of thermal control; what it skips for that fan is the
+  percentage alone. Consequence: the [thresholds](#thresholds) throttle and
+  shut the machine down whatever runs the fan.
+- `EC_CMD_PWM_SET_FAN_DUTY` (`0x0024`) takes the fan out of RPM mode and
+  sets the PWM duty with no loop behind it, below `rpm_min` as readily as
+  above, and with nothing to start a stopped fan. Consequence: a duty is
+  the wrong unit for a curve, what stops a fan at a low one differing by
+  board, fan and temperature (see below), where a target speed means the
+  same on every board.
+- `framework_lib` 0.6.7's version 1 request for the target lacks
+  `repr(C, packed)`, so the daemon sends the five bytes itself, the speed
+  as a little-endian `u32` and then the fan's index.
+
+### What a curve follows
+
+A curve is followed on the hottest reading among the sensors the EC's own
+logic weighs, those whose [thresholds](#thresholds) hold both
+`temp_fan_off` and `temp_fan_max`, and on the hottest of all where no
+sensor holds both (`curve_input` in `contract`). The EC weighs each
+sensor's share of its own ramp rather than its temperature, so the two can
+pick different sensors.
+
+- On `sakura` all five sensors hold both, so the input is the hottest of
+  the five, which is `peci-temp`, the processor die, under any load.
+- The die is not what the stock logic answers to there: its ramp is 103 to
+  105 °C, above the 100 °C it reads, so the thermistors run the fan. A
+  curve on the die answers to the processor itself.
+- The die jumps with short bursts of work, where the thermistors on the
+  board around it move over minutes. The step toward a new speed is
+  limited in both directions and held on a fall of under 3 °C, so a burst
+  does not swing the fan; the numbers are `fan_curve.rs`'s.
+- With no sensor that counts reading, the fan goes back to the EC's logic
+  until one reads, the EC's ramp being safer than a speed held blind. A
+  tick the EC refuses hands every fan back too, and the next one tries
+  again.
+- The daemon writes every fan every two seconds while a curve is followed.
+
+### Handing the fan back
+
+The EC holds a target until something else is written, so whatever ends a
+curve hands the fan back with the auto command:
+
+| Event | What hands the fan back |
+|---|---|
+| The switch turned off | the setter |
+| A sleep | `PrepareSleep`, from `frameguin-sleep.service` before `sleep.target`; the curve is paused and taken up by the next `Restore`, or after 60 s of the monotonic clock |
+| The daemon told to stop, idle or by systemd | the daemon, before it exits |
+| The daemon killed or crashed | `ExecStopPost=` in `frameguin-daemon.service`, running the daemon's binary with `--hand-back-fans` |
+
+- `pwm_fan_stop`, on `HOOK_CHIPSET_SUSPEND`, returns early in S0ix under
+  `CONFIG_POWER_S0IX`, which is on in `sakura`'s tree and most branches, so
+  a target set before modern standby would hold through it.
+- `--hand-back-fans` opens no bus and reads the state file: only where the
+  switch says a curve ran does it open the EC, behind the vendor check, and
+  write auto to every fan the memmap shows.
+- The switch is the daemon's own policy, kept in the state file rather than
+  as a wanted value, so the restore switch has no say over it. A daemon
+  starting with it on takes the curve up at once, the EC holding nothing of
+  it after a boot, a resume or the hand-back above, and a daemon is started
+  at boot and on resume by `frameguin-restore.service`.
+- An EC restart takes the host down with it, and with it the daemon.
+
+### Observed
+
+A fixed duty on `sakura`, the machine idle on the charger, its hottest
+sensor at 52 to 60 °C, each step held 15 s:
+
+| Setup | Reading |
+|---|---|
+| Fan turning, lowered to 10 % | still turning, 947 RPM |
+| Fan turning, lowered to 8 % | 0; 9 % not tried |
+| Fan stopped, set to 6, 8 or 10 % | did not start |
+| Fan stopped, set to 11 % or any step above | started within 1 s |
+| 11, 15, 20, 25 % | about 1060, 1550, 2080, 2540 RPM |
+
+- Every duty under about 17 % ran the fan below the 1800 RPM `rpm_min`
+  the EC's own logic never goes under.
+- No target speed has been measured yet; the hand-back paths are from the
+  source.
+
 ## Sensor names
 
 `EC_CMD_TEMP_SENSOR_GET_INFO` (`0x0070`) answers a sensor's name as a
@@ -234,6 +360,8 @@ version 1 taking the whole structure.
   a ramp starting at 100 °C or above, which the firmware put out of reach.
 - A board whose fan logic is its own does not read the ramps the stock way:
   `marigold`, `lotus`, `tulip` and `dogwood`.
+- While [a curve](#a-frameguin-fan-curve) runs the fan the ramps start and
+  stop nothing, and the start is kept for the EC's logic to take up again.
 
 ### Persistence
 
@@ -320,6 +448,9 @@ has been seen set.
 - Whether `EC_CMD_PWM_GET_FAN_DUTY` answers on `sunflower` and `dahlia`:
   their branch declares it, and no reading from either exists.
 - What a host does with the soft throttle's event on any board.
+- Whether the target loop holds a fan through modern standby where nothing
+  hands it back, and how closely a fan follows a target below its stock
+  logic's lowest percentage on any board but `sakura`.
 
 ## Sources
 
@@ -329,7 +460,10 @@ has been seen set.
   target requests and responses; `common/thermal.c` for what warn, high and
   halt each do and for `thermal_fan_percent`; `common/fan.c` for the fan
   duty and target handlers, `fan_set_percent_needed` and
-  `fan_percent_to_rpm`; `zephyr/shim/src/fan.c` for `fan_adjust_duty`;
+  `fan_percent_to_rpm`, and for `hc_pwm_set_fan_target_rpm`,
+  `hc_pwm_set_fan_duty`, `hc_thermal_auto_fan_ctrl` and `pwm_fan_stop`;
+  `zephyr/shim/src/fan.c` for `fan_adjust_duty` and `fan_set_rpm_target`,
+  and `chip/mchp/fan.c` on `fwk-hx20-hx30-4410` for the latter there;
   `common/throttle_ap.c`, `include/throttle_ap.h` and
   `common/host_event_commands.c` for the two throttles and their sources,
   `zephyr/program/framework/src/board_host_command.c` for the status
@@ -345,4 +479,8 @@ has been seen set.
 - [FrameworkComputer/framework-system](https://github.com/FrameworkComputer/framework-system)
   0.6.6 — `framework_lib/src/chromium_ec/commands.rs` for the version 1
   threshold struct and the throttle status response, `power.rs` for
-  `print_thermal`.
+  `print_thermal`; 0.6.7 — `chromium_ec/commands.rs` for the version 1
+  target request, and `chromium_ec/mod.rs` for `autofanctrl`.
+- [ozturkkl/framework-control](https://github.com/ozturkkl/framework-control)
+  — `service/src/tasks/fan_curve.rs`, which the curve's stepping is ported
+  from.

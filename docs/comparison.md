@@ -50,7 +50,7 @@ Every heading in the file appears here.
 | Temperatures | Read | Read | Read | — | Read |
 | Fan speed | Read | Read | Read, the first fan only | Read | Read |
 | Fixed fan duty | — | Set, or a fixed RPM | Set, or a fixed RPM | — | Set |
-| Fan curve | — | — | — | — | Set |
+| Fan curve | Set, by a shape or point by point, as a target speed | — | — | — | Set |
 | EC thermal thresholds | Read; set where the fan starts, by a preset or in degrees | Set | Set, fan off and fan max only | — | — |
 | Throttle status | Read | Read | — | — | — |
 | Processor power | — | — | — | — | Set: governor and EPP on Linux, TDP on Windows with AMD |

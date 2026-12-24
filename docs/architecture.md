@@ -97,9 +97,9 @@ installed and upgraded together — so renaming, dropping or regrouping a
 method is a free change.
 
 What the daemon adds over the device is the idle clock, the polkit check
-every setter makes before anything else, and for the power LED the thread
-a blink is driven on while the fingerprint reader waits, with the
-hand-back before a sleep. The argument check and the skip of
+every setter makes before anything else, and for the power LED and the fan
+the threads a blink and a curve are driven on, with the hand-back before a
+sleep. The argument check and the skip of
 a write already in place are the device's, inside its setter, so a caller
 that came straight to it gets the same answers.
 
@@ -122,8 +122,9 @@ in, beside what the pack is doing about it — which is why that group is
 named for the subject rather than for the battery whose control it otherwise
 holds. The chassis, the privacy switches and the EC's log put nothing in the
 main window at all; their columns end at the Readings window. The
-temperature sensors and fans are read there too, and put one group in the
-main window, for where the fan starts. The EC's log is not in the reading
+temperature sensors and fans are read there too, and put a tab in the main
+window, the Fans tab: the cooling state over the one Fan group, where the
+fan starts under the EC's logic or which curve Frameguin runs it along. The EC's log is not in the reading
 either: an EC restart takes the host down, so it is fixed for the app's run
 and its page reads it when shown. The USB devices end at the Readings window
 too, and are placed under their port by `model::port` rather than by the
@@ -217,6 +218,17 @@ from under it. When a run starts, lights and ends is
 without an LED or a clock; who the LED is handed back to is the device's,
 under the same lock as its setters. `daemon/src/stop.rs` takes the stop
 signals and hands a blinking LED back before the daemon exits.
+
+The fan's column reaches as far. A curve is the daemon's own policy too,
+its switch and its curve kept in the state file, so it runs only while the
+daemon does: `daemon/src/curve.rs` ticks the device's `Fans` on a thread
+every two seconds, stamping the idle clock while a curve is followed. What
+speed a curve asks for and how far a tick moves toward it is
+`hardware/src/fan_curve.rs`'s; that the EC holds a speed until told
+otherwise is why every end of the daemon hands the fan back — the stop
+signal through `stop.rs`, and a daemon that was killed or crashed through
+its service's `ExecStopPost=`, which runs the binary with
+`--hand-back-fans` and no bus.
 
 The logic that protects hardware stays on the root side, in the device:
 validating arguments, ordering a level write before the LED is handed back,
@@ -343,4 +355,4 @@ carries only what belongs to no device — the board, the inventory, the
 daemon's build, and the restore switch with the `Restore` call that
 `frameguin-restore.service` makes after a boot, a resume and an install,
 and the `PrepareSleep` call `frameguin-sleep.service` makes before a sleep,
-which ends a blink.
+which ends a blink and pauses a curve.

@@ -16,8 +16,10 @@ running terminal commands as root.
 
 The main window adapts to your board and shows only the controls it supports:
 
-- **Power** — charger and battery status, charge limit, charge speed, and how early the fan
-  starts.
+- **Power** — charger and battery status, charge limit, and charge speed.
+- **Fans** — the temperature and fan speed, how early the fan starts, or a
+  fan curve Frameguin runs the fan along in place of the firmware, picked as
+  a shape or drawn point by point.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
 - **Lights** — power button LED brightness, a fingerprint indicator that blinks
   the power button while the fingerprint reader waits for a finger, and
@@ -38,8 +40,8 @@ Two companion windows show what your machine is doing and what is inside it:
 
 ### Tray menu
 
-Everyday controls — charger and battery status, charge limit, charge speed, and
-the touchscreen — live in the tray menu. Clicking the icon (double-clicking on
+Everyday controls — charger and battery status, charge limit, charge speed, the
+fan's start or curve shape, and the touchscreen — live in the tray menu. Clicking the icon (double-clicking on
 GNOME) shows the window, or hides it when it is the one in use. Closing the
 window hides it to the tray; **Quit** exits. Enable **Start at login** in
 Preferences to start directly in the tray. The tray icon takes the panel's
@@ -59,7 +61,9 @@ icon.
 > controller restarts, as it does after a power-off on battery. Enable **Restore settings** in Preferences to
 > reapply the charge limit, charge speed, power button LED level, fan setting,
 > and touchscreen state automatically after boot or resume. (Switched-off LEDs still
-> re-enable at restart.)
+> re-enable at restart.) A fan curve needs none of that: Frameguin keeps
+> following it after a sleep or a restart until you turn it off, and hands
+> the fan back to the firmware whenever its service stops.
 
 ## Install
 

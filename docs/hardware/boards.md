@@ -47,6 +47,7 @@ Ryzen AI Max 400 too, by inference.
 | [USB-C port off](usb-c.md#port-enable) | Tested | Expected | -- | Expected | Expected | Expected | Expected | Expected | -- | Expected |
 | [Input deck mode and reset](chassis.md#the-input-deck) | Tested | -- | -- | -- | -- | -- | Expected | Expected | -- | -- |
 | [Fan start](thermal.md#where-the-fan-starts) | Tested | -- | Expected | Expected | Expected | Expected | -- | -- | Expected | -- |
+| [Fan curve](thermal.md#a-frameguin-fan-curve) | Tested | -- | Expected | Expected | Expected | Expected | -- | -- | Expected | -- |
 
 - The haptic touchpad is found by its own USB ids on any board, so its
   controls follow the pad rather than the mainboard.
