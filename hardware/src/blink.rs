@@ -55,8 +55,8 @@ struct Run {
 pub struct Schedule {
     readers: BTreeMap<String, Reader>,
     run: Option<Run>,
-    /// This wait has had its run, so a run cut short — by the cap, a level
-    /// written, a sleep — is not started again until the wait ends.
+    /// This wait has had its run, so a run cut short — by the cap or a
+    /// level written — is not started again until the wait ends.
     spent: bool,
     /// The cap ended this wait's run, which the switch going off and on
     /// again does not undo.

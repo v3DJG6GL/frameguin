@@ -124,6 +124,9 @@ struct Blinking {
     /// Who the LED goes back to, while a blink has it.
     holder: Option<Holder>,
     paused_until: Option<Instant>,
+    /// A sleep cut the run, which a lock screen's wait outlives, so the
+    /// wait is owed a run once the pause is over.
+    slept: bool,
     /// Set for the daemon's exit: a blink started after it would be left
     /// with nobody to end it.
     stopped: bool,
@@ -200,6 +203,7 @@ impl Lead {
         if blinking.holder.is_some() {
             return;
         }
+        blinking.slept = false;
         let holder = if self.leds.held_dark() {
             Holder::Dark
         } else {
@@ -352,8 +356,8 @@ impl Blink {
 
     /// Does what `schedule` has due at `now`. A run is not started where
     /// a sleep is near, and its wait is offered again by each call until
-    /// one may start; a run ended by a level written or by the sleep is not
-    /// resumed. With the switch off
+    /// one may start, a run the sleep cut included; a run ended by a level
+    /// written is not resumed. With the switch off
     /// nothing runs, and the schedule is told so a wait still open when it
     /// comes back on is blinked for. A write the kernel refuses ends the
     /// run and hands the LED back; a hand-back it refuses is tried again on
@@ -381,11 +385,18 @@ impl Blink {
                     schedule.deferred();
                     break;
                 }
+                Due::Phase(_) if std::mem::take(&mut blinking.slept) => {
+                    schedule.deferred();
+                    break;
+                }
                 Due::Phase(_) => {
                     schedule.interrupted();
                     Ok(())
                 }
-                Due::End => lead.hand_back(&mut blinking),
+                Due::End => {
+                    blinking.slept = false;
+                    lead.hand_back(&mut blinking)
+                }
             };
             if let Err(e) = outcome {
                 schedule.interrupted();
@@ -410,6 +421,7 @@ impl Blink {
     async fn suspend_at(&self, now: Instant) -> DeviceResult<()> {
         let mut blinking = self.0.writing.lock().await;
         blinking.paused_until = Some(now + SLEEP_PAUSE);
+        blinking.slept |= blinking.holder.is_some();
         self.0.hand_back(&mut blinking)
     }
 
@@ -919,6 +931,57 @@ mod tests {
         schedule.hear(waiting());
         blink.follow(&mut schedule, t0 + PHASE * 3).unwrap();
         assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+    }
+
+    #[test]
+    fn a_run_the_sleep_cut_is_taken_up_again_for_the_same_wait() {
+        for resumed in [true, false] {
+            let (Bench { led, log, .. }, store) = switched_on(&FULL);
+            let (blink, t0) = (led.blink(), Instant::now());
+            let mut schedule = Schedule::default();
+            schedule.hear(waiting());
+            blink.follow(&mut schedule, t0).unwrap();
+            ready(blink.suspend_at(t0)).unwrap();
+            blink.follow(&mut schedule, t0 + PHASE).unwrap();
+            assert_eq!(writes(&log), ["lit", "darken", "release"]);
+            assert_eq!(store.get(KEY_BLINKING), None);
+            let after = if resumed {
+                ready(blink.resume());
+                t0 + PHASE * 2
+            } else {
+                t0 + SLEEP_PAUSE
+            };
+            blink.follow(&mut schedule, after).unwrap();
+            assert_eq!(writes(&log), ["lit", "darken", "release", "lit"]);
+        }
+    }
+
+    #[test]
+    fn a_level_written_after_the_sleep_cut_a_run_ends_it_for_that_wait() {
+        let (Bench { led, log, .. }, _) = switched_on(&FULL);
+        let (blink, t0) = (led.blink(), Instant::now());
+        let mut schedule = Schedule::default();
+        schedule.hear(waiting());
+        blink.follow(&mut schedule, t0).unwrap();
+        ready(blink.suspend_at(t0)).unwrap();
+        blink.follow(&mut schedule, t0 + PHASE).unwrap();
+        ready(blink.resume());
+        blink.follow(&mut schedule, t0 + PHASE * 2).unwrap();
+        async_io::block_on(led.set_level(PowerLedLevel::Low)).unwrap();
+        blink.follow(&mut schedule, t0 + PHASE * 3).unwrap();
+        blink.follow(&mut schedule, t0 + PHASE * 4).unwrap();
+        assert_eq!(
+            writes(&log),
+            [
+                "lit",
+                "darken",
+                "release",
+                "lit",
+                "darken",
+                "level Low",
+                "release"
+            ]
+        );
     }
 
     #[test]

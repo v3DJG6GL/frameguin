@@ -247,8 +247,10 @@ turn, as Off does: `LedClass::flash` in `led.rs`, scheduled by
   again for that wait.
 - A wait begun between the hand-back before a sleep and the restore after
   it, or within the minute a sleep called off leaves the blink paused, is
-  blinked for once the pause is over. A run the sleep itself cut is not
-  taken up again for that wait.
+  blinked for once the pause is over. So is a run the sleep itself cut,
+  for the same wait: a lock screen starts its verify as it locks, and
+  where that verify outlives the suspend, its prompt is the one the user
+  wakes to.
 - The readers are followed whether the switch is on or off, and setting
   it wakes the blink at once, so a wait already open when it goes on
   blinks, the same wait too where the switch went off during its run. A
