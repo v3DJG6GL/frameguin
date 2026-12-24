@@ -105,7 +105,8 @@ struct Lead {
     writing: Mutex<Blinking>,
     enabled: Setting<bool>,
     /// Who a blink took the LED from, kept until it is handed back, so a
-    /// daemon that died holding it hands it back on its next start.
+    /// daemon that died holding it hands it back on its next start rather
+    /// than leave it dark, where it would read as the user's Off.
     record: Setting<Holder>,
     /// Called once the switch has moved, so whoever drives the blink need
     /// not poll it to answer promptly.

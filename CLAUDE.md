@@ -289,11 +289,10 @@ it and the non-obvious constraints.
   duty commands mean, apart from `ec.rs` for the same reason —
   `ec_log.rs` what the uptime command says of the EC's restarts and the
   power-offs it forced, apart from `ec.rs` for the same reason —
-  `fan_curve.rs` what duty a curve asks of a fan at a temperature and the
-  step a tick takes toward it, apart from the thermal device so the
-  stepping is testable without an EC or a clock — `blink.rs` when a reader
-  waiting for a finger has the power LED lit or dark and when a run of
-  that ends, apart from the power LED device for the same reason —
+  `fan_curve.rs` what duty a curve asks of a fan and the step a tick takes
+  toward it, apart from the thermal device for the same reason —
+  `blink.rs` when a waiting reader has the power LED lit or dark, apart from
+  the power LED device for the same reason —
   `pd_controller.rs` what a PD controller reads of a port's state, cable,
   contract and bus and where each board's controllers sit, apart from
   `ec.rs` for the same reason — `edid.rs` what a
@@ -310,9 +309,8 @@ it and the non-obvious constraints.
   answers for the machine, which is the difference between a fact a reboot or
   a sleep changes and one that outlives both, `state.rs`
   the keyed store for what cannot be read back, what was asked for and the
-  daemon's own settings — a policy it carries out, which no holder's life
-  ends and no switch drops — and the spelling a value takes in it,
-  `mirror.rs` the mirror a
+  daemon's own policies, which no holder's life ends and no switch drops, and
+  the spelling a value takes in it, `mirror.rs` the mirror a
   device reads and writes such a value through, declared under its own key
   and the `Lifetime` of whatever holds it, `restore.rs` the `Wanted` beside
   a mirror for what firmware moves back and the switch that has it written
@@ -327,25 +325,14 @@ it and the non-obvious constraints.
   a closed module keeps `pub` only where a public signature elsewhere
   carries it, which is the role traits and what `testing` spells in its
   own. `ec.rs` is every EC call, its lock discipline stated in its own
-  module doc. `daemon/src/main.rs` keeps the
-  idle exit, which a followed fan curve and the fingerprint blink's switch
-  hold off: each is a policy only a running daemon carries out, where every
-  other setting is a value the hardware holds. `daemon/src/curve.rs`
-  follows a curve on a thread of its own, and `daemon/src/fingerprint.rs`
-  listens to fprintd on a connection of its own and drives a blink on
-  another, each phase being a host command that would stall the bus's
-  executor. `daemon/src/stop.rs` takes the stop signals, which `main`
-  blocks once detection is done, so a start hung in it can be stopped, and
-  before any thread starts, to hand a curve's fans back to the EC
-  and a blinking LED back to its holder before exiting — a clean stop
-  leaving the fans at a stale duty or the LED held is avoidable. A crash
-  is bounded, for the fans by the next sleep or reboot and by the EC's own
-  thresholds, which act whatever drives the fans; for the LED by the
-  holder a blink records in the store before it takes the LED and removes
-  once it is handed back, which the next start hands back to where the LED
-  is still held, a reboot having re-attached the trigger otherwise — so a
-  crash cannot leave the LED dark and later read as the user's Off. `daemon/src/root.rs` holds the `Daemon` object
-  with the root interface and the serving of every device `detect()` found, where the
+  module doc. A followed fan curve and the fingerprint blink's switch hold off
+  the daemon's idle exit, each a policy only a running daemon carries out where
+  every other setting is a value the hardware holds. `daemon/src/curve.rs` and
+  `daemon/src/fingerprint.rs` carry them out on threads of their own, a host
+  command stalling the bus's executor, and `daemon/src/stop.rs` hands back what
+  they hold on a stop signal. `daemon/src/main.rs` keeps the
+  idle exit, and `daemon/src/root.rs` the `Daemon` object with the root
+  interface and the serving of every device `detect()` found, where the
   fake daemon can serve a machine of its own; `daemon/src/interface/`
   holds those interfaces, and every setter in them authorizes before it
   does anything else — before its argument is checked or the value in
@@ -378,13 +365,12 @@ it and the non-obvious constraints.
   so a refused write leaves the window asserting a state the hardware never
   took. Correct it where both hold: the prior value is recoverable without a
   read, and the wrong assertion is one a reader acts on rather than merely
-  looks at. The touchscreen, the restore switch, the fingerprint blink's
-  switch and a USB-C port's switch are the cases that meet them, a
-  switch's prior value being its negation, or for a port what the last
-  reading says — the touchscreen's wrong claim is "touch is off", the
-  restore switch's that a setting will come back after a restart, the
-  blink's that the button will flash for a prompt, a port's whether
-  anything plugged into it is powered.
+  looks at. The touchscreen, the restore switch and a USB-C port's switch
+  are the cases that meet them, a switch's prior value being its negation,
+  or for a port what the last reading says — the touchscreen's wrong claim
+  is "touch is off", the restore switch's that a setting will come back
+  after a restart, a port's whether anything plugged into it is powered. The
+  fingerprint blink's switch is a case too, claiming a prompt flashes the LED.
   The two EC LEDs
   meet the second and not the first — a level the kernel would not hand
   the power LED back for reads as Off, a charging LED the kernel took half
@@ -593,19 +579,15 @@ the product it was read from.
   `multi-user.target` and the sleep targets and calling `Restore` on the
   root interface — a call rather than a restart, so a daemon still up from
   before the sleep is the one told, and one activated by the call restores
-  in the same method. `install.sh` starts the unit too once it has replaced
-  the daemon, a followed curve having ended with the old one and the
-  fingerprint blink needing a daemon up to watch for it. The daemon
-  never restores on its own start: it is
+  in the same method. `install.sh` starts the unit too, a followed curve having
+  ended with the old daemon. The daemon never restores on its own start: it is
   activated by any client and exits idle, so a restore on every start would
   switch the touchscreen off hours into a run because a lid opening had
   switched it on, and the unit already covers the boot — a session starts
-  after `multi-user.target`, which waits on the oneshot. The daemon's own
-  policies are not wanted values, and the fingerprint blink's watch is
-  taken up on every start where its switch is on: watching writes nothing
-  until a reader waits, so a start cannot move the hardware as a restore
-  would, and the unit's call at boot, resume and install is then what
-  brings a daemon up to watch. Re-asserting a
+  after `multi-user.target`, which waits on the oneshot. The fingerprint
+  blink's watch, a policy rather than a wanted value, is taken up on every
+  start where its switch is on: watching writes nothing until a reader waits,
+  and the unit's call at boot, resume and install starts one. Re-asserting a
   value in force costs nothing, so the call needs no record of having run.
   Recording happens only while the switch is on and switching it off drops
   every wanted value, so the store holds a wanted value exactly while the
@@ -617,30 +599,15 @@ the product it was read from.
   and keeping a mirror true is not the switch's to decide, a mirror being
   a claim about the hardware rather than a wanted value. A pad nothing set
   here is left as the other system left it. The fixed fan duty's mirror is
-  not among them: its lifetime ends on the very resume the call follows,
-  so by then it claims nothing, and bringing the duty back is its wanted
-  value's.
-- The fans and a blinking power LED are what is handed back before a sleep:
-  `frameguin-sleep.service`, wanted by and ordered before `sleep.target`
-  — `suspend.target` is reached only after the resume — calls
-  `PrepareSleep` on the root interface, authorized like
-  `Restore`, because where `CONFIG_POWER_S0IX` is on the EC keeps a set
-  duty through modern standby and the fans would run in a closed bag. It
-  writes auto to every fan whatever is recorded, re-asserting auto costing
-  nothing and covering a duty another tool set, and withdraws the fixed
-  duty's mirror before that write rather than once it is taken, the one
-  exception to a mirror moving with the hardware, since the claim ends
-  with the sleep whatever the write does; the wanted value stands, so a fixed duty returns only
-  with the switch on. A followed curve is paused rather than dropped and
-  taken up by the next `Restore` whatever the switch says, being the
-  daemon's own rather than a wanted value — or after a minute of monotonic
-  time, so a suspend called off does not leave it stopped and a tick before
-  the sleep cannot take the fans back. A blink is ended and its LED handed
-  back, and none starts until the next `Restore` or the same minute,
-  so a prompt on the way down cannot leave the LED held through the sleep.
-  A call rather than a daemon of its
-  own, since a fixed duty outlives the daemon that set it and the bus
-  starts one where none is up.
+  not written back: its lifetime ends on the very resume the call follows.
+- The fans and a blinking power LED are handed back before a sleep:
+  `frameguin-sleep.service`, ordered before `sleep.target`, calls
+  `PrepareSleep`, since with `CONFIG_POWER_S0IX` the EC keeps a set duty
+  through modern standby. It writes auto to every fan and withdraws the fixed
+  duty's mirror before that write, the one exception to a mirror moving with
+  the hardware; the wanted value stands. A followed curve is paused, and taken
+  up by the next `Restore` whatever the switch says or after a minute; a blink
+  is ended, and none starts until then.
 - What the pack is asked directly falls into two groups, and the split is why
   one is a feature the battery offers and the other is not. The temperature,
   cell voltages and alarms have no fallback, so they are one operation behind
