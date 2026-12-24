@@ -21,6 +21,9 @@ required-features = ["fake"]
 frameguin-contract = { workspace = true }
 frameguin-hardware = { workspace = true }
 frameguin-wire = { workspace = true }
+# Already in the tree through framework_lib; the signal feature is for
+# waiting on SIGTERM to hand a blinking power LED back to the EC.
+nix = { version = "0.31", features = ["signal"] }
 zbus = { workspace = true }
 zbus_polkit = "5.0.0"
 

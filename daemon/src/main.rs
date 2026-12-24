@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use frameguin_daemon::{fingerprint, root};
+use frameguin_daemon::{fingerprint, root, stop};
 use frameguin_hardware::device;
 use frameguin_hardware::device::power_led::PowerLed;
 use zbus::Connection;
@@ -20,7 +20,16 @@ fn main() -> zbus::Result<()> {
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();
+    // Held only once detection is done, so a start hung in it can still be
+    // stopped: no thread is there to take the signals before then.
+    let stop_signals = stop::hold_stop_signals()
+        .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
+        .ok();
     let blink = detected.devices.power_led.as_ref().map(PowerLed::blink);
+    if let Some(signals) = stop_signals {
+        let blink = blink.clone();
+        stop::release_on_stop(signals, move || fingerprint::release(blink.as_ref()))?;
+    }
     // Started whatever the switch says: it watches the switch, and listens
     // to the reader only once it is on.
     if let Some(blink) = &blink {
