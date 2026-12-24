@@ -190,7 +190,6 @@ pub(crate) fn show(parent: Option<&gtk::Window>) {
     let about = adw::AboutDialog::builder()
         .application_icon(APP_ID)
         .application_name(APP_NAME)
-        .developer_name("Valerii Myronov")
         .version(frameguin_wire::version())
         .license_type(gtk::License::MitX11)
         // Setting the comments property would create a Details page and move
@@ -198,8 +197,8 @@ pub(crate) fn show(parent: Option<&gtk::Window>) {
         .website(env!("CARGO_PKG_REPOSITORY"))
         .issue_url(ISSUES_URL)
         .debug_info_filename("frameguin-debug-info.txt")
-        // Placeholder rather than empty: libadwaita hides the Troubleshooting
-        // page entirely when debug info is blank, and this fills in later.
+        // libadwaita hides the Troubleshooting page entirely while debug info
+        // is blank.
         .debug_info("collecting…")
         .build();
 
