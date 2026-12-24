@@ -1,11 +1,12 @@
-//! The Power Button LED group: a combo over the levels the board has, and the
-//! slider its Custom row reveals.
+//! The Power Button LED group: a combo over the levels the board has, the
+//! slider its Custom row reveals, and the switch for a blink while the
+//! fingerprint reader waits.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use frameguin_contract::PowerLedLevel;
+use frameguin_contract::{PowerLedFeature, PowerLedLevel};
 use frameguin_model::control::power_led::{self, MIN_POWER_LED_BRIGHTNESS, Snapshot};
 use frameguin_modelview::power_led::LevelRows;
 use frameguin_modelview::rows::Custom;
@@ -13,7 +14,7 @@ use frameguin_wire::Bus;
 use gtk4 as gtk;
 
 use crate::confirm::TurnOff;
-use crate::synced::{connect_combo, string_list};
+use crate::synced::{connect_combo, connect_switch, show_switch, string_list};
 use crate::window::Ui;
 use crate::window::widgets::{
     SliderWrites, build_scale, connect_slider_writes, reveal_under, scale_percent, select_row,
@@ -29,6 +30,7 @@ pub(crate) struct Group {
     shown: Cell<u32>,
     scale: gtk::Scale,
     custom_row: adw::ActionRow,
+    blink: adw::SwitchRow,
 }
 
 impl Group {
@@ -51,12 +53,20 @@ impl Group {
         custom_row.add_suffix(&scale);
         custom_row.set_visible(false);
         widget.add(&custom_row);
+        let blink = adw::SwitchRow::builder()
+            .title("Fingerprint indicator")
+            .subtitle("LED blinks on fingerprint requests")
+            .sensitive(false)
+            .visible(false)
+            .build();
+        widget.add(&blink);
         Self {
             widget,
             combo,
             shown: Cell::new(gtk::INVALID_LIST_POSITION),
             scale,
             custom_row,
+            blink,
         }
     }
 
@@ -73,12 +83,22 @@ impl Group {
                 reveal_under(&self.combo, &self.custom_row, index);
             }
         }
+        self.blink.set_visible(
+            control.is_some_and(|control| control.has(PowerLedFeature::FingerprintBlink)),
+        );
     }
 
     pub(crate) async fn load(&self, ui: &Ui, control: &PowerLed) {
         match control.read().await {
             Ok(snapshot) => self.show(ui, control, snapshot, Custom::Rederive),
             Err(e) => ui.toast_error("Reading the power button LED", e),
+        }
+        if !control.has(PowerLedFeature::FingerprintBlink) {
+            return;
+        }
+        match control.fingerprint_blink().await {
+            Ok(enabled) => show_switch(&ui.guard, &self.blink, enabled),
+            Err(e) => ui.toast_error("Reading the fingerprint indicator", e),
         }
     }
 
@@ -110,6 +130,26 @@ impl Group {
     }
 
     pub(crate) fn connect(&self, ui: &Rc<Ui>, control: &Rc<PowerLed>) {
+        // Put back on a refusal, its prior value being its negation: left
+        // standing, a switch claiming the button will blink is believed
+        // until a prompt goes unnoticed.
+        connect_switch(
+            &ui.guard,
+            ui,
+            control,
+            &self.blink,
+            |ui, control, enabled| async move {
+                let standing = match control.set_fingerprint_blink(enabled).await {
+                    Ok(()) => enabled,
+                    Err(e) => {
+                        ui.toast_error("Switching the fingerprint indicator", e);
+                        !enabled
+                    }
+                };
+                show_switch(&ui.guard, &ui.power_led.blink, standing);
+            },
+        );
+
         // Only reachable while the combo sits on Custom.
         connect_slider_writes(
             ui,
