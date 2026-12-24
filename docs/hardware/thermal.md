@@ -270,7 +270,9 @@ curve hands the fan back with the auto command:
   a target set before modern standby would hold through it.
 - `--hand-back-fans` opens no bus and reads the state file: only where the
   switch says a curve ran does it open the EC, behind the vendor check, and
-  write auto to every fan the memmap shows.
+  write auto to every fan the memmap shows. So the switch is synced to
+  disk before a curve's first write, and a curve is refused where it
+  cannot be.
 - The switch is the daemon's own policy, kept in the state file rather than
   as a wanted value, so the restore switch has no say over it. A daemon
   starting with it on takes the curve up at once, the EC holding nothing of

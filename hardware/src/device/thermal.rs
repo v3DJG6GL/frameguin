@@ -396,7 +396,8 @@ impl Fans {
 
     /// The switch and the curve are recorded before the first write, so a
     /// daemon dying after it leaves a record for its stop to hand the fans
-    /// back by; a write the EC refuses puts both back.
+    /// back by, the switch refusing the curve where it cannot reach the
+    /// disk; a write the EC refuses puts both back.
     fn follow_curve(&self, curve: FanCurve) -> DeviceResult<()> {
         let driver = &self.0;
         let mut held = self.held();
@@ -411,7 +412,7 @@ impl Fans {
             return Ok(());
         }
         let before = (driver.followed.current(), driver.curve.current());
-        driver.followed.set(Some(&true));
+        driver.followed.save(&true)?;
         driver.curve.set(Some(&curve));
         let mut following = Following::new(curve);
         match driver.follow(&mut following) {
@@ -1439,6 +1440,26 @@ mod tests {
         assert_eq!(rig.ec.fan_writes(), []);
         fans.tick_at(now).unwrap();
         assert_eq!(rig.ec.fan_writes().len(), 1);
+    }
+
+    #[test]
+    fn a_curve_whose_switch_cannot_be_saved_writes_no_fan() {
+        let rig = Rig::new(Vents::default());
+        rig.store.refuse_saves();
+        let thermal = rig.daemon();
+        assert!(matches!(
+            ready(thermal.set_fan_curve(Some(ramp()))),
+            Err(DeviceError::Failed(_))
+        ));
+        assert_eq!(rig.ec.fan_writes(), []);
+        assert!(!followed(rig.store.clone()));
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: false,
+                curve: None
+            })
+        );
     }
 
     #[test]

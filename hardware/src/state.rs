@@ -72,6 +72,12 @@ impl<V: Stored> Setting<V> {
     pub(crate) fn set(&self, value: Option<&V>) {
         self.store.set(self.key, value.map(Stored::stored));
     }
+
+    /// [`Store::save`], for a record that has to be on disk before the
+    /// hardware is written.
+    pub(crate) fn save(&self, value: &V) -> DeviceResult<()> {
+        self.store.save(self.key, value.stored())
+    }
 }
 
 macro_rules! stored_by_parsing {
