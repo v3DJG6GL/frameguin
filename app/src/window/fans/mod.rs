@@ -2,8 +2,8 @@
 //! follows and each fan's speed, read whoever runs the fan — and the Fan
 //! group, the switch handing the fan from the EC to a Frameguin curve and
 //! back, with what each side offers: the Start combo and the slider its
-//! Custom row reveals while the EC runs the fan, the Shape combo and the
-//! curve editor while a curve does.
+//! Custom row reveals while the EC runs the fan, the Shape combo, the speed
+//! slider its Constant row reveals and the curve editor while a curve does.
 
 mod chart;
 mod editor;
@@ -13,13 +13,15 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use frameguin_contract::{
-    CurveSetting, FanCurve, MAX_FAN_SHIFT, MIN_FAN_SHIFT, Platform, Sensor, ThermalFeature,
-    ThermalState, Thresholds, curve_sensor, kelvin_to_celsius,
+    CurveSetting, FanCurve, MAX_FAN_PERCENT, MAX_FAN_SHIFT, MIN_FAN_SHIFT, Platform, Sensor,
+    ThermalFeature, ThermalState, Thresholds, curve_sensor, kelvin_to_celsius,
 };
 use frameguin_model::control::thermal;
 use frameguin_model::reading::{Reading, Request};
+use frameguin_modelview::battery::reading::percent_label;
 use frameguin_modelview::fan::{
-    FanRows, ShapePick, ShapeRows, shift_label, subtitle, switch_write,
+    FIRST_CONSTANT_PERCENT, FanRows, MIN_CONSTANT_PERCENT, ShapePick, ShapeRows, constant_curve,
+    constant_speed, shift_label, subtitle, switch_write,
 };
 use frameguin_modelview::rows::Custom;
 use frameguin_modelview::thermal::{NOT_PRESENT, celsius_label, fan_label, fan_name, sensor_name};
@@ -145,20 +147,31 @@ struct Sides {
     start: glib::WeakRef<adw::ComboRow>,
     start_slider: glib::WeakRef<adw::ActionRow>,
     shape: glib::WeakRef<adw::ComboRow>,
+    constant: glib::WeakRef<adw::ActionRow>,
     editor: glib::WeakRef<adw::PreferencesRow>,
 }
 
 impl Sides {
     /// The Start combo while the EC runs the fan, its slider under its Custom
-    /// row, and the Shape combo and the editor while a curve does.
+    /// row, and the Shape combo, its slider under its Constant row, and the
+    /// editor while a curve does.
     fn arrange(&self) {
-        let (Some(switch), Some(start), Some(start_slider), Some(shape), Some(editor)) = (
+        let (
+            Some(switch),
+            Some(start),
+            Some(start_slider),
+            Some(shape),
+            Some(constant),
+            Some(editor),
+        ) = (
             self.switch.upgrade(),
             self.start.upgrade(),
             self.start_slider.upgrade(),
             self.shape.upgrade(),
+            self.constant.upgrade(),
             self.editor.upgrade(),
-        ) else {
+        )
+        else {
             return;
         };
         let curve = switch.is_active();
@@ -166,6 +179,8 @@ impl Sides {
         let on_custom = combo_position(start.selected()) == Some(FanRows::custom_row());
         start_slider.set_visible(!curve && on_custom);
         shape.set_visible(curve);
+        let on_constant = combo_position(shape.selected()) == Some(ShapeRows::constant_row());
+        constant.set_visible(curve && on_constant);
         editor.set_visible(curve);
     }
 }
@@ -183,6 +198,8 @@ pub(crate) struct Group {
     start: adw::ComboRow,
     scale: gtk::Scale,
     shape: adw::ComboRow,
+    /// The Constant row's speed, which only moves the draft.
+    constant: gtk::Scale,
     editor: CurveEditor,
     edited: Edited,
     /// The setting last read, whose curve the switch turns on to.
@@ -222,23 +239,40 @@ impl Group {
             .model(&shapes)
             .sensitive(false)
             .build();
-        shape.connect_selected_notify(describe);
         widget.add(&shape);
+        let constant_slider = adw::ActionRow::builder().title("Speed").build();
+        let speed = f64::from(recent::constant().unwrap_or(FIRST_CONSTANT_PERCENT));
+        let (slowest, fastest) = (f64::from(MIN_CONSTANT_PERCENT), f64::from(MAX_FAN_PERCENT));
+        let adjustment = gtk::Adjustment::new(speed, slowest, fastest, 1.0, 10.0, 0.0);
+        let constant = build_scale(&adjustment, |value| percent_label(scale_percent(value)));
+        constant_slider.add_suffix(&constant);
+        widget.add(&constant_slider);
+        let described = constant.downgrade();
+        shape.connect_selected_notify(move |combo| describe(combo, &described));
+        let (described, speed) = (shape.downgrade(), constant.downgrade());
+        constant.connect_value_changed(move |_| {
+            if let Some(combo) = described.upgrade() {
+                describe(&combo, &speed);
+            }
+        });
 
         let listened = Listened::default();
         let editor = CurveEditor::new(ShapeRows::first(), listened.clone());
         widget.add(&editor.row);
 
         let edited = Edited::default();
-        let (guard, kept, combo, list) = (
+        let (guard, kept, combo, list, speed) = (
             guard.clone(),
             edited.clone(),
             shape.downgrade(),
             shapes.downgrade(),
+            constant.downgrade(),
         );
         editor.follow_draft(move |draft| {
-            if let (Some(combo), Some(list)) = (combo.upgrade(), list.upgrade()) {
-                guard.sync(|| show_shape(&combo, &list, &kept, draft));
+            if let (Some(combo), Some(list), Some(speed)) =
+                (combo.upgrade(), list.upgrade(), speed.upgrade())
+            {
+                guard.sync(|| show_shape(&combo, &list, &speed, &kept, draft));
             }
         });
 
@@ -247,12 +281,15 @@ impl Group {
             start: start.downgrade(),
             start_slider: start_slider.downgrade(),
             shape: shape.downgrade(),
+            constant: constant_slider.downgrade(),
             editor: editor.row.downgrade(),
         };
         let switched = sides.clone();
         switch.connect_active_notify(move |_| switched.arrange());
         let picked = sides.clone();
         start.connect_selected_notify(move |_| picked.arrange());
+        let reshaped = sides.clone();
+        shape.connect_selected_notify(move |_| reshaped.arrange());
         sides.arrange();
 
         let cooling = Cooling::build();
@@ -264,6 +301,7 @@ impl Group {
             start,
             scale,
             shape,
+            constant,
             editor,
             edited,
             setting: RefCell::default(),
@@ -383,6 +421,7 @@ impl Group {
             }
         });
         self.shape.set_sensitive(true);
+        self.constant.set_sensitive(true);
         self.setting.replace(Some(setting.clone()));
     }
 
@@ -444,6 +483,9 @@ impl Group {
                 let group = &ui.fans;
                 let curve = match pick {
                     ShapePick::Preset(curve) => Some(curve),
+                    ShapePick::Constant => {
+                        Some(constant_curve(scale_percent(group.constant.value())))
+                    }
                     ShapePick::Own => group.edited.borrow().clone().or_else(recent::own),
                 };
                 if let Some(curve) = curve {
@@ -451,6 +493,15 @@ impl Group {
                 }
             },
         );
+        // Moves the draft alone, as an edit in the editor does: the speed
+        // reaches the fan on Apply, the switch having asked already.
+        let slid = ui.clone();
+        self.constant.connect_value_changed(move |scale| {
+            if !slid.guard.syncing() {
+                let curve = constant_curve(scale_percent(scale.value()));
+                slid.fans.editor.propose(curve);
+            }
+        });
 
         let (apply_ui, apply_control) = (ui.clone(), control.clone());
         connect_button(&self.editor.apply, move |_| {
@@ -489,9 +540,19 @@ impl Group {
     }
 }
 
-/// Moves the Shape combo onto the row `draft` sits on, listing the Custom
-/// row while the user has a curve of their own.
-fn show_shape(combo: &adw::ComboRow, list: &gtk::StringList, edited: &Edited, draft: &FanCurve) {
+/// Moves the Shape combo onto the row `draft` sits on, and the speed slider
+/// onto a constant speed's, listing the Custom row while the user has a
+/// curve of their own.
+fn show_shape(
+    combo: &adw::ComboRow,
+    list: &gtk::StringList,
+    speed: &gtk::Scale,
+    edited: &Edited,
+    draft: &FanCurve,
+) {
+    if let Some(percent) = constant_speed(draft) {
+        speed.set_value(f64::from(percent));
+    }
     let row = ShapeRows::row(draft);
     if row == ShapeRows::custom_row() {
         edited.replace(Some(draft.clone()));
@@ -522,10 +583,14 @@ async fn listened_to(control: &Thermal) -> Option<Vec<Thresholds>> {
     }
 }
 
-/// The Shape combo's subtitle for the row it sits on.
-fn describe(combo: &adw::ComboRow) {
+/// The Shape combo's subtitle for the row it sits on, at the speed slider's
+/// speed for the Constant row.
+fn describe(combo: &adw::ComboRow, speed: &glib::WeakRef<gtk::Scale>) {
+    let Some(speed) = speed.upgrade() else {
+        return;
+    };
     let description = combo_position(combo.selected())
-        .and_then(ShapeRows::description)
+        .and_then(|row| ShapeRows::description(row, scale_percent(speed.value())))
         .unwrap_or_default();
     combo.set_subtitle(&description);
 }
@@ -625,4 +690,13 @@ pub(crate) async fn apply_fan_curve(
 )]
 fn scale_degrees(value: f64) -> i16 {
     value.round() as i16
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the slider's adjustment holds it to the constant speeds"
+)]
+fn scale_percent(value: f64) -> u8 {
+    value.round() as u8
 }

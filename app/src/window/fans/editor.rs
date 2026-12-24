@@ -16,14 +16,15 @@ use frameguin_model::curve;
 use frameguin_model::reading::Request;
 use frameguin_modelview::battery::reading::percent_label;
 use frameguin_modelview::fan::{
-    Landmark, Readout, curve_description, curve_landmarks, now_readout, point_label, point_readout,
+    AXIS_FROM_CELSIUS, Landmark, Readout, curve_description, curve_landmarks, now_readout,
+    point_label, point_readout,
 };
 use frameguin_modelview::thermal::celsius_label;
 use gtk4 as gtk;
 use gtk4::{gdk, glib, pango};
 
 use super::Listened;
-use super::chart::{self, AXIS_FROM_CELSIUS, LAYERS, Plot, View};
+use super::chart::{self, LAYERS, Plot, View};
 use crate::layers;
 use crate::reading::{Feed, show_while_mapped};
 

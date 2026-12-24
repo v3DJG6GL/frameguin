@@ -1,15 +1,16 @@
 //! The fan's two settings and the words for them: where the EC's own fan
 //! logic starts the fan, and the curve Frameguin runs it along in its place
-//! — the presets a front end offers for each, the menu the tray builds from
-//! whichever is in force, the words for a curve and its points, and where
-//! the labels along a curve's axes sit.
+//! — the presets a front end offers for each, the constant speed's curve,
+//! the menu the tray builds from whichever is in force, the words for a
+//! curve and its points, and where a curve's axes start and their labels
+//! sit.
 //!
 //! A curve's speed is a share of the range the fan runs in, 1 % its slowest
 //! turning and 0 % stopped. The shapes are curves on the temperature the
 //! daemon follows a curve by: the hottest of the sensors the EC's own fan
 //! logic weighs, which on most boards is the processor die in practice.
 
-use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
+use frameguin_contract::{CurvePoint, CurveSetting, FanCurve, MAX_CURVE_CELSIUS, MAX_FAN_PERCENT};
 use frameguin_model::curve;
 
 use crate::battery::reading::percent_label;
@@ -92,31 +93,112 @@ const FIRST_SHAPE: usize = 1;
 
 const OWN_CURVE: &str = "Your own curve";
 
-/// What a Shape row puts in the editor: a preset's curve, or the user's own.
+const CONSTANT: &str = "Constant";
+
+/// Where a curve's temperature axis starts unless its first point is
+/// cooler, and so where a constant speed's curve starts.
+pub const AXIS_FROM_CELSIUS: u8 = 20;
+
+/// The hottest a constant speed is held to while it is below
+/// [`CONSTANT_RAMP_PERCENT`]; from there to [`MAX_CURVE_CELSIUS`] it takes
+/// Balanced's last stretch to full speed, so it still answers the processor
+/// nearing the hottest it reads.
+pub const CONSTANT_UNTIL_CELSIUS: u8 = 94;
+pub const CONSTANT_RAMP_CELSIUS: u8 = 95;
+pub const CONSTANT_RAMP_PERCENT: u8 = 75;
+
+/// The slowest constant speed, the fan's slowest turning: at 0 % it would
+/// stand still up to the ramp.
+pub const MIN_CONSTANT_PERCENT: u8 = 1;
+
+/// The speed the Constant row offers before the user picked one.
+pub const FIRST_CONSTANT_PERCENT: u8 = 40;
+
+/// A constant speed's curve: `percent` from [`AXIS_FROM_CELSIUS`] until
+/// [`CONSTANT_UNTIL_CELSIUS`], at least [`CONSTANT_RAMP_PERCENT`] at
+/// [`CONSTANT_RAMP_CELSIUS`], and full speed at [`MAX_CURVE_CELSIUS`]. A
+/// point level with both its neighbours is left out, so one curve has one
+/// spelling. `percent` is held to the constant speeds.
+#[must_use]
+pub fn constant_curve(percent: u8) -> FanCurve {
+    let percent = percent.clamp(MIN_CONSTANT_PERCENT, MAX_FAN_PERCENT);
+    let drawn = [
+        (AXIS_FROM_CELSIUS, percent),
+        (CONSTANT_UNTIL_CELSIUS, percent),
+        (CONSTANT_RAMP_CELSIUS, percent.max(CONSTANT_RAMP_PERCENT)),
+        (MAX_CURVE_CELSIUS, MAX_FAN_PERCENT),
+    ];
+    let level = |at: usize| drawn[at - 1].1 == drawn[at].1 && drawn[at].1 == drawn[at + 1].1;
+    let points = (0..drawn.len())
+        .filter(|&at| at == 0 || at + 1 == drawn.len() || !level(at))
+        .map(|at| CurvePoint {
+            celsius: drawn[at].0,
+            percent: drawn[at].1,
+        })
+        .collect();
+    FanCurve { points }
+}
+
+/// The speed `curve` holds where it is exactly a constant speed's curve;
+/// None for any other.
+#[must_use]
+pub fn constant_speed(curve: &FanCurve) -> Option<u8> {
+    let percent = curve.points.first()?.percent;
+    (percent >= MIN_CONSTANT_PERCENT && constant_curve(percent) == *curve).then_some(percent)
+}
+
+/// The Constant row's line under its name, the speed being the slider's
+/// beside it.
+#[must_use]
+pub fn constant_description(percent: u8) -> String {
+    if percent >= MAX_FAN_PERCENT {
+        return "Full speed at every temperature".to_owned();
+    }
+    let until = if percent < CONSTANT_RAMP_PERCENT {
+        CONSTANT_UNTIL_CELSIUS
+    } else {
+        CONSTANT_RAMP_CELSIUS
+    };
+    format!(
+        "Steady up to {}, full speed from {}",
+        celsius_label(i32::from(until)),
+        celsius_label(i32::from(MAX_CURVE_CELSIUS))
+    )
+}
+
+/// What a Shape row puts in the editor: a preset's curve, a constant speed's
+/// at the slider's speed, or the user's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShapePick {
     Preset(FanCurve),
+    Constant,
     Own,
 }
 
-/// The Shape combo's rows: the presets, then a Custom row, offered only once
-/// the user has a curve of their own.
+/// The Shape combo's rows: the presets, the Constant row, then a Custom row,
+/// offered only once the user has a curve of their own.
 pub struct ShapeRows;
 
 impl ShapeRows {
     #[must_use]
-    pub const fn custom_row() -> usize {
+    pub const fn constant_row() -> usize {
         SHAPES.len()
     }
 
     #[must_use]
+    pub const fn custom_row() -> usize {
+        SHAPES.len() + 1
+    }
+
+    #[must_use]
     pub fn labels(own: bool) -> Vec<String> {
-        let presets = SHAPES.iter().map(|shape| shape.name.to_owned()).collect();
-        if own {
-            with_custom_row(presets)
-        } else {
-            presets
-        }
+        let shapes = SHAPES
+            .iter()
+            .map(|shape| shape.name)
+            .chain([CONSTANT])
+            .map(str::to_owned)
+            .collect();
+        if own { with_custom_row(shapes) } else { shapes }
     }
 
     /// The curve a preset row draws; None for any other row.
@@ -139,6 +221,9 @@ impl ShapeRows {
 
     #[must_use]
     pub fn at(row: usize) -> Option<ShapePick> {
+        if row == Self::constant_row() {
+            return Some(ShapePick::Constant);
+        }
         if row == Self::custom_row() {
             return Some(ShapePick::Own);
         }
@@ -151,17 +236,28 @@ impl ShapeRows {
         (0..SHAPES.len()).find(|&row| Self::curve(row).as_ref() == Some(curve))
     }
 
-    /// The row a curve shows on: its preset's, else the Custom row.
+    /// The row a curve shows on: its preset's, the Constant row for exactly
+    /// a constant speed's curve, else the Custom row.
     #[must_use]
     pub fn row(curve: &FanCurve) -> usize {
-        Self::preset_row(curve).unwrap_or(Self::custom_row())
+        Self::preset_row(curve).unwrap_or_else(|| {
+            if constant_speed(curve).is_some() {
+                Self::constant_row()
+            } else {
+                Self::custom_row()
+            }
+        })
     }
 
     /// The line under a row's name: for a preset, where it starts and where
-    /// it reaches full speed. The user's own curve is summed up beside its
+    /// it reaches full speed, and for the Constant row, where it holds
+    /// `constant` until. The user's own curve is summed up beside its
     /// drawing instead, the summary moving with every edit.
     #[must_use]
-    pub fn description(row: usize) -> Option<String> {
+    pub fn description(row: usize, constant: u8) -> Option<String> {
+        if row == Self::constant_row() {
+            return Some(constant_description(constant));
+        }
         if row == Self::custom_row() {
             return Some(OWN_CURVE.to_owned());
         }
@@ -186,13 +282,20 @@ pub fn switch_write(
 }
 
 /// A curve the user made, which a menu offers again under Custom; None for
-/// a preset's.
+/// a preset's or a constant speed's.
 #[must_use]
 pub fn own_curve(setting: &CurveSetting) -> Option<&FanCurve> {
     setting
         .curve
         .as_ref()
-        .filter(|curve| ShapeRows::preset_row(curve).is_none())
+        .filter(|curve| ShapeRows::row(curve) == ShapeRows::custom_row())
+}
+
+/// The constant speed `setting` holds, which a menu offers again under
+/// Constant.
+#[must_use]
+pub fn constant_setting(setting: &CurveSetting) -> Option<u8> {
+    setting.curve.as_ref().and_then(constant_speed)
 }
 
 /// What a row of the tray's fan menu sends.
@@ -203,7 +306,8 @@ pub enum FanPick {
 }
 
 /// The tray's fan menu, following the switch: the start presets while the
-/// EC runs the fan, and while a curve does, the shapes and the user's own.
+/// EC runs the fan, and while a curve does, the shapes, the constant speed
+/// last used, and the user's own curve.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FanMenu {
     title: &'static str,
@@ -211,8 +315,10 @@ pub struct FanMenu {
 }
 
 impl FanMenu {
+    /// `constant` is the constant speed last used, None for one never used,
+    /// which the menu offers at the first.
     #[must_use]
-    pub fn new(following: bool, own: Option<&FanCurve>) -> Self {
+    pub fn new(following: bool, own: Option<&FanCurve>, constant: Option<u8>) -> Self {
         if !following {
             let rows = PRESETS
                 .iter()
@@ -223,12 +329,17 @@ impl FanMenu {
                 rows,
             };
         }
+        let constant = constant.unwrap_or(FIRST_CONSTANT_PERCENT);
         let rows = ShapeRows::labels(own.is_some())
             .into_iter()
             .enumerate()
-            .filter_map(|(row, label)| {
-                let curve = ShapeRows::curve(row).or_else(|| own.cloned())?;
-                Some((label, FanPick::Curve(curve)))
+            .filter_map(|(row, label)| match ShapeRows::at(row)? {
+                ShapePick::Preset(curve) => Some((label, FanPick::Curve(curve))),
+                ShapePick::Constant => Some((
+                    constant_label(constant),
+                    FanPick::Curve(constant_curve(constant)),
+                )),
+                ShapePick::Own => Some((label, FanPick::Curve(own?.clone()))),
             })
             .collect();
         Self {
@@ -261,6 +372,13 @@ impl FanMenu {
 
 /// A curve no row of the menu sends, in its own words.
 pub const UNLISTED_CURVE: &str = "Custom";
+
+/// A constant speed named with its speed, for where no slider beside it
+/// shows that.
+#[must_use]
+pub fn constant_label(percent: u8) -> String {
+    format!("{CONSTANT} {}", percent_label(percent))
+}
 
 /// One fact about a curve: a few words and, where the fact has one, the
 /// temperature it happens at, kept apart so a front end can set the two
@@ -400,10 +518,13 @@ pub fn tick_label(value: u8) -> String {
 mod tests {
     use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
 
+    use frameguin_model::curve;
+
     use super::{
         CELSIUS_STRIDES, FanMenu, FanPick, FanRows, PERCENT_STRIDES, ShapePick, ShapeRows,
-        curve_description, curve_landmarks, curve_summary, now_readout, own_curve, point_readout,
-        shift_label, stride, subtitle, switch_write, ticks,
+        constant_curve, constant_description, constant_setting, constant_speed, curve_description,
+        curve_landmarks, curve_summary, now_readout, own_curve, point_readout, shift_label, stride,
+        subtitle, switch_write, ticks,
     };
     use crate::rows::Custom;
 
@@ -422,19 +543,23 @@ mod tests {
 
     #[test]
     fn every_shape_is_a_curve_the_daemon_takes() {
-        for row in 0..ShapeRows::custom_row() {
+        for row in 0..ShapeRows::constant_row() {
             assert_eq!(ShapeRows::curve(row).unwrap().check(), Ok(()));
         }
     }
 
     #[test]
     fn a_shape_reads_back_on_its_own_row_and_any_other_curve_on_custom() {
-        for row in 0..ShapeRows::custom_row() {
+        for row in 0..ShapeRows::constant_row() {
             let curve = ShapeRows::curve(row).unwrap();
             assert_eq!(ShapeRows::at(row), Some(ShapePick::Preset(curve.clone())));
             assert_eq!(ShapeRows::row(&curve), row);
         }
         assert_eq!(ShapeRows::row(&own()), ShapeRows::custom_row());
+        assert_eq!(
+            ShapeRows::at(ShapeRows::constant_row()),
+            Some(ShapePick::Constant)
+        );
         assert_eq!(ShapeRows::at(ShapeRows::custom_row()), Some(ShapePick::Own));
         assert_eq!(ShapeRows::first(), ShapeRows::curve(1).unwrap());
     }
@@ -443,18 +568,18 @@ mod tests {
     fn the_custom_shape_is_listed_only_once_the_user_has_a_curve() {
         assert_eq!(
             ShapeRows::labels(false),
-            ["Quiet", "Balanced", "Performance"]
+            ["Quiet", "Balanced", "Performance", "Constant"]
         );
         assert_eq!(
             ShapeRows::labels(true),
-            ["Quiet", "Balanced", "Performance", "Custom"]
+            ["Quiet", "Balanced", "Performance", "Constant", "Custom"]
         );
     }
 
     #[test]
     fn each_shape_says_where_it_starts_and_where_it_is_at_full_speed() {
         let described: Vec<_> = (0..=ShapeRows::custom_row())
-            .map(|row| ShapeRows::description(row).unwrap())
+            .map(|row| ShapeRows::description(row, 40).unwrap())
             .collect();
         assert_eq!(
             described,
@@ -462,9 +587,67 @@ mod tests {
                 "Off below 55 °C, full speed from 100 °C",
                 "Off below 50 °C, full speed from 100 °C",
                 "Always on, full speed from 92 °C",
+                "Steady up to 94 °C, full speed from 100 °C",
                 "Your own curve",
             ]
         );
+    }
+
+    #[test]
+    fn a_constant_speed_holds_until_the_processor_nears_its_limit_then_reaches_full() {
+        let cases: [(u8, &[(u8, u8)]); 6] = [
+            (1, &[(20, 1), (94, 1), (95, 75), (100, 100)]),
+            (40, &[(20, 40), (94, 40), (95, 75), (100, 100)]),
+            (74, &[(20, 74), (94, 74), (95, 75), (100, 100)]),
+            (75, &[(20, 75), (95, 75), (100, 100)]),
+            (90, &[(20, 90), (95, 90), (100, 100)]),
+            (100, &[(20, 100), (100, 100)]),
+        ];
+        for (speed, expected) in cases {
+            assert_eq!(constant_curve(speed), points(expected));
+        }
+        assert_eq!(constant_curve(0), constant_curve(1));
+    }
+
+    #[test]
+    fn every_constant_speed_is_a_curve_the_daemon_takes_and_reads_back_as_constant() {
+        for speed in 1..=100 {
+            let curve = constant_curve(speed);
+            assert_eq!(curve.check(), Ok(()));
+            assert_eq!(constant_speed(&curve), Some(speed));
+            assert_eq!(ShapeRows::row(&curve), ShapeRows::constant_row());
+        }
+    }
+
+    #[test]
+    fn a_constant_curve_edited_in_any_way_is_custom() {
+        let constant = constant_curve(40);
+        let mut dragged = constant.clone();
+        dragged.points[1] = curve::drag(&constant, 1, 80, 40);
+        let mut added = constant.clone();
+        curve::insert(&mut added, 50).unwrap();
+        let mut removed = constant.clone();
+        assert!(curve::remove(&mut removed, 1));
+        let stopped = points(&[(20, 0), (94, 0), (95, 75), (100, 100)]);
+        let respelled = points(&[(20, 80), (94, 80), (95, 80), (100, 100)]);
+        for edited in [dragged, added, removed, stopped, respelled] {
+            assert_eq!(constant_speed(&edited), None);
+            assert_eq!(ShapeRows::row(&edited), ShapeRows::custom_row());
+        }
+        assert_eq!(constant_speed(&ShapeRows::first()), None);
+    }
+
+    #[test]
+    fn a_constant_speed_says_where_it_stops_holding() {
+        assert_eq!(
+            constant_description(74),
+            "Steady up to 94 °C, full speed from 100 °C"
+        );
+        assert_eq!(
+            constant_description(75),
+            "Steady up to 95 °C, full speed from 100 °C"
+        );
+        assert_eq!(constant_description(100), "Full speed at every temperature");
     }
 
     #[test]
@@ -492,12 +675,27 @@ mod tests {
         };
         assert_eq!(own_curve(&setting(Some(own()))), Some(&own()));
         assert_eq!(own_curve(&setting(Some(ShapeRows::first()))), None);
+        assert_eq!(own_curve(&setting(Some(constant_curve(55)))), None);
         assert_eq!(own_curve(&setting(None)), None);
     }
 
     #[test]
+    fn only_a_constant_speeds_curve_holds_a_constant_speed() {
+        let setting = |curve| CurveSetting {
+            following: true,
+            curve,
+        };
+        assert_eq!(
+            constant_setting(&setting(Some(constant_curve(55)))),
+            Some(55)
+        );
+        assert_eq!(constant_setting(&setting(Some(own()))), None);
+        assert_eq!(constant_setting(&setting(None)), None);
+    }
+
+    #[test]
     fn the_menu_offers_the_starts_while_the_firmware_runs_the_fan() {
-        let menu = FanMenu::new(false, Some(&own()));
+        let menu = FanMenu::new(false, Some(&own()), Some(55));
         assert_eq!(menu.title(), "Fan start");
         assert_eq!(menu.labels(), ["Quieter", "Factory", "Cooler"]);
         assert_eq!(menu.at(2), Some(FanPick::Start(-5)));
@@ -507,20 +705,26 @@ mod tests {
 
     #[test]
     fn the_menu_offers_the_shapes_and_the_users_own_while_a_curve_runs_the_fan() {
-        let menu = FanMenu::new(true, None);
+        let menu = FanMenu::new(true, None, None);
         assert_eq!(menu.title(), "Fan curve");
-        assert_eq!(menu.labels(), ["Quiet", "Balanced", "Performance"]);
-        assert_eq!(menu.row(&FanPick::Curve(own())), None);
-        let menu = FanMenu::new(true, Some(&own()));
         assert_eq!(
             menu.labels(),
-            ["Quiet", "Balanced", "Performance", "Custom"]
+            ["Quiet", "Balanced", "Performance", "Constant 40%"]
         );
-        assert_eq!(menu.row(&FanPick::Curve(own())), Some(3));
-        assert_eq!(menu.at(3), Some(FanPick::Curve(own())));
+        assert_eq!(menu.at(3), Some(FanPick::Curve(constant_curve(40))));
+        assert_eq!(menu.row(&FanPick::Curve(own())), None);
+        let menu = FanMenu::new(true, Some(&own()), Some(55));
+        assert_eq!(
+            menu.labels(),
+            ["Quiet", "Balanced", "Performance", "Constant 55%", "Custom"]
+        );
+        assert_eq!(menu.row(&FanPick::Curve(constant_curve(55))), Some(3));
+        assert_eq!(menu.row(&FanPick::Curve(constant_curve(40))), None);
+        assert_eq!(menu.row(&FanPick::Curve(own())), Some(4));
+        assert_eq!(menu.at(4), Some(FanPick::Curve(own())));
         let balanced = FanPick::Curve(ShapeRows::first());
         assert_eq!(menu.row(&balanced), Some(1));
-        assert_eq!(menu.at(4), None);
+        assert_eq!(menu.at(5), None);
     }
 
     #[test]

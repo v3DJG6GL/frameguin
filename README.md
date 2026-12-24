@@ -19,7 +19,8 @@ The main window adapts to your board and shows only the controls it supports:
 - **Power** — charger and battery status, charge limit, and charge speed.
 - **Fans** — the temperature and fan speed, how early the fan starts, or a
   fan curve Frameguin runs the fan along in place of the firmware, picked as
-  a shape or drawn point by point.
+  a shape, set as a constant speed that still rises to full speed near the
+  processor's limit, or drawn point by point.
 - **Input** — haptic touchpad intensity and click force, plus a touchscreen toggle.
 - **Lights** — power button LED brightness, a fingerprint indicator that blinks
   the power button while the fingerprint reader waits for a finger, and

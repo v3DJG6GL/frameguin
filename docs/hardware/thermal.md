@@ -188,6 +188,9 @@ the processor die, the hottest sensor on these boards,
 [reads no higher](#the-processor-dies-ceiling) on `sakura`, and a curve
 whose top sits above the hottest a sensor reads never runs the fan at full
 speed.
+The app's Constant shape keeps to this rather than holding one speed
+throughout: the speed picked up to 94 °C, at least 75 % at 95 °C and full
+speed at 100 °C (`constant_curve` in `modelview`).
 
 ### A target speed rather than a duty
 

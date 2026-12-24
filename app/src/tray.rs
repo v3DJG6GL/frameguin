@@ -23,7 +23,7 @@ use frameguin_modelview::touchscreen::{state_at, state_labels, state_row};
 use frameguin_wire::Bus;
 
 use crate::daemon::Daemon;
-use crate::recent;
+use crate::recent::{self, Recent};
 use crate::{APP_ID, APP_NAME};
 
 pub(crate) enum TrayEvent {
@@ -379,7 +379,8 @@ impl TrayIcon {
 
 impl TrayIcon {
     /// Follows the switch: the start presets while the EC runs the fan, the
-    /// shapes and the user's own curve while a curve does. A start or a curve
+    /// shapes, the last constant speed and the user's own curve while a
+    /// curve does. A start or a curve
     /// on no row is named in the title instead. Gated on the board offering
     /// the start, and on a reading of whichever is in force.
     fn fan_item(&self) -> Option<ksni::MenuItem<Self>> {
@@ -393,8 +394,8 @@ impl TrayIcon {
             None
         };
         let following = setting.is_some_and(|setting| setting.following);
-        let own = self.values.fans_own.clone();
-        let menu = FanMenu::new(following, own.as_ref());
+        let recent = self.values.fans_recent.clone().unwrap_or_default();
+        let menu = FanMenu::new(following, recent.own.as_ref(), recent.constant);
         let (selected, unlisted) = match setting.and_then(|setting| setting.curve.clone()) {
             Some(curve) if following => (
                 menu.row(&FanPick::Curve(curve)),
@@ -468,7 +469,7 @@ pub(crate) struct TrayValues {
     pub(crate) fan_curve: Option<CurveSetting>,
     /// Filled by [`tray_push`] alone, from whatever curve setting a caller
     /// pushes.
-    fans_own: Option<FanCurve>,
+    fans_recent: Option<Recent>,
 }
 
 impl TrayValues {
@@ -488,7 +489,7 @@ impl TrayValues {
             fans_offered,
             fan_shift,
             fan_curve,
-            fans_own,
+            fans_recent,
         } = self;
         battery.is_none()
             && battery_features.is_none()
@@ -502,7 +503,7 @@ impl TrayValues {
             && fans_offered.is_none()
             && fan_shift.is_none()
             && fan_curve.is_none()
-            && fans_own.is_none()
+            && fans_recent.is_none()
     }
 
     fn merge(&mut self, incoming: Self) {
@@ -519,7 +520,7 @@ impl TrayValues {
             fans_offered,
             fan_shift,
             fan_curve,
-            fans_own,
+            fans_recent,
         } = incoming;
         self.battery = battery.or(self.battery);
         self.battery_features = battery_features.or(self.battery_features.take());
@@ -533,7 +534,7 @@ impl TrayValues {
         self.fans_offered = fans_offered.or(self.fans_offered);
         self.fan_shift = fan_shift.or(self.fan_shift);
         self.fan_curve = fan_curve.or(self.fan_curve.take());
-        self.fans_own = fans_own.or(self.fans_own.take());
+        self.fans_recent = fans_recent.or(self.fans_recent.take());
     }
 
     /// What the board offers: what each detected control has to say about
@@ -606,11 +607,12 @@ impl TrayValues {
 /// sinks and the tray-only startup path all come through here. Everything a
 /// caller knows travels in one `update`, because each one blocks on the tray's
 /// thread and makes it rebuild and re-signal the whole menu. A curve
-/// setting pushed may hold the curve the menu offers again under Custom, so
-/// it is remembered here, where no caller can skip it.
+/// setting pushed may hold the curve the menu offers again under Custom or
+/// the speed it offers again under Constant, so it is remembered here, where
+/// no caller can skip it.
 pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, mut values: TrayValues) {
     if let Some(setting) = &values.fan_curve {
-        values.fans_own = recent::remember(setting);
+        values.fans_recent = Some(recent::remember(setting));
     }
     if values.is_empty() {
         return;
@@ -670,10 +672,11 @@ pub(crate) async fn refresh_tray(handle: &ksni::blocking::Handle<TrayIcon>, daem
 #[cfg(test)]
 mod tests {
     use frameguin_contract::{CurvePoint, CurveSetting, FanCurve};
-    use frameguin_modelview::fan::ShapeRows;
+    use frameguin_modelview::fan::{ShapeRows, constant_curve};
 
     use super::{FansOffered, TrayIcon, TrayValues, icon_name};
     use crate::APP_ID;
+    use crate::recent::Recent;
 
     fn tray(curve_offered: bool, shift: Option<i16>, setting: Option<CurveSetting>) -> TrayIcon {
         let (tx, _rx) = async_channel::unbounded();
@@ -701,6 +704,10 @@ mod tests {
                 .map(|(celsius, percent)| CurvePoint { celsius, percent })
                 .collect(),
         }
+    }
+
+    fn recent(own: Option<FanCurve>, constant: Option<u8>) -> Option<Recent> {
+        Some(Recent { own, constant })
     }
 
     fn fan_menu(tray: &TrayIcon) -> Option<(String, Vec<String>)> {
@@ -731,7 +738,7 @@ mod tests {
     fn the_fan_menu_offers_the_shapes_while_a_curve_runs_the_fan() {
         let (title, rows) = fan_menu(&tray(true, Some(0), following(ShapeRows::first()))).unwrap();
         assert_eq!(title, "Fan curve (Balanced)");
-        assert_eq!(rows, ["Quiet", "Balanced", "Performance"]);
+        assert_eq!(rows, ["Quiet", "Balanced", "Performance", "Constant 40%"]);
     }
 
     #[test]
@@ -739,11 +746,23 @@ mod tests {
         let mut tray = tray(true, Some(0), following(own()));
         let (title, rows) = fan_menu(&tray).unwrap();
         assert_eq!(title, "Fan curve (Custom)");
-        assert_eq!(rows.len(), 3);
-        tray.values.fans_own = Some(own());
+        assert_eq!(rows.len(), 4);
+        tray.values.fans_recent = recent(Some(own()), None);
         let (title, rows) = fan_menu(&tray).unwrap();
         assert_eq!(title, "Fan curve (Custom)");
-        assert_eq!(rows, ["Quiet", "Balanced", "Performance", "Custom"]);
+        assert_eq!(
+            rows,
+            ["Quiet", "Balanced", "Performance", "Constant 40%", "Custom"]
+        );
+    }
+
+    #[test]
+    fn the_fan_menu_offers_the_last_constant_speed_and_names_it_in_force() {
+        let mut tray = tray(true, Some(0), following(constant_curve(55)));
+        tray.values.fans_recent = recent(None, Some(55));
+        let (title, rows) = fan_menu(&tray).unwrap();
+        assert_eq!(title, "Fan curve (Constant 55%)");
+        assert_eq!(rows, ["Quiet", "Balanced", "Performance", "Constant 55%"]);
     }
 
     #[test]

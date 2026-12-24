@@ -15,9 +15,6 @@ use gtk4::{cairo, pango};
 
 use crate::layers::BLUE_CLASS;
 
-/// Where the temperature axis starts unless the curve's first point is
-/// cooler.
-pub(super) const AXIS_FROM_CELSIUS: u8 = 20;
 /// Where the temperature axis ends: past [`MAX_CURVE_CELSIUS`], where no
 /// point may go, so a sensor reading hotter is still marked where it reads.
 const AXIS_TO_CELSIUS: u8 = 110;

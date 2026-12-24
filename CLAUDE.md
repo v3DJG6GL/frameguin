@@ -419,8 +419,8 @@ it and the non-obvious constraints.
   instead — a menu that said nothing about a limit set from the window would
   be worse than one naming a row it cannot mark. The fan's item follows the
   curve switch, which stays in the window behind its question: the starts
-  while the EC runs the fan, the shapes and the user's last curve, which
-  `recent.rs` keeps, while a curve does — and a curve row clicked after the
+  while the EC runs the fan, the shapes with the last constant speed and
+  the user's last curve, which `recent.rs` keeps, while a curve does — and a curve row clicked after the
   switch went off writes nothing. Two-state controls go through
   the same shape rather than drawing a checkmark; `touchscreen_item` carries
   why. What a row sends is a *state*, never a gesture: a click saying only
