@@ -4,7 +4,9 @@
 //! machine through `frameguin_hardware`. Setters require the polkit
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
 //! minutes, which a followed fan curve and the fingerprint blink's switch
-//! hold off; D-Bus activation restarts it on demand.
+//! hold off; D-Bus activation restarts it on demand. With
+//! `--hand-back-fans` it serves nothing and hands the fans back to the EC
+//! where a curve ran them, for its service to run once it has stopped.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +19,22 @@ use zbus::Connection;
 
 const IDLE_EXIT: Duration = Duration::from_mins(5);
 
-fn main() -> zbus::Result<()> {
+fn main() -> std::process::ExitCode {
+    // The one option: anything else starts the daemon, as D-Bus activation
+    // does.
+    if std::env::args().nth(1).as_deref() == Some(curve::HAND_BACK_FANS) {
+        return curve::hand_back_after_stop();
+    }
+    match serve() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn serve() -> zbus::Result<()> {
     let last_used = Arc::new(Mutex::new(Instant::now()));
     let clock = last_used.clone();
     let detected = device::detect();

@@ -1,6 +1,6 @@
-//! The thread a fan curve is followed on, and handing the fans back to the
-//! EC when the daemon is told to stop: a curve is a policy only a running
-//! daemon carries out.
+//! The thread a fan curve is followed on. A curve is a policy only a running
+//! daemon carries out, so whatever ends the daemon hands the fans back: the
+//! stop signal here, and the service's stop for a daemon that died.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -72,6 +72,26 @@ pub fn release(fans: Option<&Fans>) {
     }
 }
 
+/// The option the service's stop runs the daemon's binary with.
+pub const HAND_BACK_FANS: &str = "--hand-back-fans";
+
+/// What the service runs once the daemon has stopped, however it stopped;
+/// answers the exit status. Reaches the EC only where the switch says a curve
+/// ran the fans.
+pub fn hand_back_after_stop() -> std::process::ExitCode {
+    match frameguin_hardware::device::hand_back_fans() {
+        Ok(true) => {
+            eprintln!("handed the fans back to the EC");
+            std::process::ExitCode::SUCCESS
+        }
+        Ok(false) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("could not hand the fans back to the EC: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -80,7 +100,7 @@ mod tests {
     use frameguin_hardware::device::thermal::Thermal;
     use frameguin_hardware::testing::{FanWrite, Memory, Vents, mirrors, ready};
 
-    use super::tick;
+    use super::{HAND_BACK_FANS, tick};
 
     fn tick_told(refuses: fn(&FanWrite) -> bool) -> (String, Vec<FanWrite>) {
         let vents = Arc::new(Vents::default());
@@ -121,5 +141,12 @@ mod tests {
         });
         assert_eq!(writes, []);
         assert!(told.contains("could not be handed back"), "{told}");
+    }
+
+    #[test]
+    fn the_service_hands_the_fans_back_however_the_daemon_stopped() {
+        let service = include_str!("../../data/frameguin-daemon.service.in");
+        let stop = format!("ExecStopPost=@LIBEXECDIR@/frameguin-daemon {HAND_BACK_FANS}\n");
+        assert!(service.contains(&stop), "{service}");
     }
 }

@@ -74,6 +74,24 @@ pub struct Detected {
     pub restore: Restore,
 }
 
+/// What the daemon's service runs once the daemon has stopped, however it
+/// ended: the fans handed back to the EC where the switch says a curve ran
+/// them, a curve being followed only while a daemon runs. Answers whether
+/// there was a curve to hand back from, and reaches the EC only then.
+///
+/// # Errors
+///
+/// Where the EC refused a fan or could not be reached.
+pub fn hand_back_fans() -> frameguin_contract::DeviceResult<bool> {
+    let store: Arc<dyn Store> = Arc::new(StateFile::load());
+    if !thermal::followed(store) {
+        return Ok(false);
+    }
+    let ec = Ec::open(&dmi::board())
+        .ok_or_else(|| frameguin_contract::DeviceError::NotSupported("no Framework EC".into()))?;
+    thermal::hand_back_every_fan(&ec).map(|()| true)
+}
+
 /// Opens every transport: the board, the devices that are controls, the
 /// parts, and the switch their mirrors share.
 pub fn detect() -> Detected {

@@ -6,8 +6,12 @@ Documentation=https://github.com/valeronm/frameguin
 Type=dbus
 BusName=io.github.valeronm.Frameguin
 ExecStart=@LIBEXECDIR@/frameguin-daemon
-# The daemon exits after 5 minutes idle, which the fingerprint blink's switch
-# holds off; D-Bus activation restarts it on demand.
+# Run however the daemon ended, a crash or a kill included: a fan curve is
+# followed only while it runs, and the EC holds the last speed it set.
+ExecStopPost=@LIBEXECDIR@/frameguin-daemon --hand-back-fans
+# The daemon exits after 5 minutes idle, which a followed fan curve and the
+# fingerprint blink's switch hold off; D-Bus activation restarts it on
+# demand.
 Restart=no
 ProtectHome=yes
 PrivateTmp=yes

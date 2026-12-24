@@ -461,6 +461,25 @@ impl Driver {
     }
 }
 
+/// Whether the switch says the daemon runs the fans, for a stop that cannot
+/// ask the daemon, which may have died holding them.
+pub(crate) fn followed(store: Arc<dyn Store>) -> bool {
+    Setting::<bool>::new(store, KEY_FOLLOWED)
+        .current()
+        .unwrap_or(false)
+}
+
+/// Every fan the memmap reports, handed back to the EC whatever another
+/// refused.
+pub(crate) fn hand_back_every_fan(ec: &dyn ThermalEc) -> DeviceResult<()> {
+    let (_, words) = ec.thermal_memmap()?;
+    (0u8..)
+        .zip(&words)
+        .filter(|(_, word)| thermal::fan_rpm(**word).is_some())
+        .map(|(index, _)| ec.set_fan_auto(index))
+        .fold(Ok(()), Result::and)
+}
+
 /// Every sensor's, and an error where any will not answer.
 fn read_thresholds(ec: &dyn ThermalEc, layout: &ThermalLayout) -> DeviceResult<Vec<Thresholds>> {
     layout
@@ -609,7 +628,7 @@ mod tests {
         ThrottleSource,
     };
 
-    use super::{KEY_FACTORY, Thermal};
+    use super::{KEY_FACTORY, Thermal, followed, hand_back_every_fan};
     use crate::ec::ThermalEc;
     use crate::fan_curve::speeds;
     use crate::restore::Restorable;
@@ -1170,7 +1189,7 @@ mod tests {
         );
         ready(thermal.set_fan_curve(None)).unwrap();
         assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
-        assert!(rig.store.get("fan_curve_followed").is_none());
+        assert!(!followed(rig.store.clone()));
     }
 
     #[test]
@@ -1196,7 +1215,7 @@ mod tests {
             ));
         }
         assert_eq!(rig.ec.fan_writes(), []);
-        assert!(rig.store.get("fan_curve_followed").is_none());
+        assert!(!followed(rig.store.clone()));
     }
 
     #[test]
@@ -1213,7 +1232,7 @@ mod tests {
                 curve: None
             })
         );
-        assert!(rig.store.get("fan_curve_followed").is_none());
+        assert!(!followed(rig.store.clone()));
     }
 
     #[test]
@@ -1240,7 +1259,7 @@ mod tests {
         rig.refuse(|write| matches!(write, FanWrite::Auto(_)));
         assert!(ready(thermal.set_fan_curve(None)).is_err());
         assert!(ready(thermal.fan_curve()).unwrap().following);
-        assert!(rig.store.get("fan_curve_followed").is_some());
+        assert!(followed(rig.store.clone()));
     }
 
     #[test]
@@ -1283,7 +1302,7 @@ mod tests {
         assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
         assert!(ready(thermal.set_fan_curve(Some(curve(&[(30, 0), (60, 100)])))).is_err());
         assert_eq!(rig.ec.fan_writes(), []);
-        assert!(rig.store.get("fan_curve_followed").is_some());
+        assert!(followed(rig.store.clone()));
     }
 
     #[test]
@@ -1323,6 +1342,25 @@ mod tests {
         rig.ec.fan_writes();
         assert!(!rig.daemon().fans().unwrap().curve_active());
         assert_eq!(rig.ec.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_stop_hands_every_fan_back_only_where_the_switch_is_on() {
+        let rig = Rig::two_fans();
+        assert!(!followed(rig.store.clone()));
+        ready(rig.daemon().set_fan_curve(Some(ramp()))).unwrap();
+        assert!(followed(rig.store.clone()));
+        rig.ec.fan_writes();
+        hand_back_every_fan(rig.ec.as_ref()).unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+    }
+
+    #[test]
+    fn a_fan_refusing_the_stops_hand_back_keeps_no_other_from_it() {
+        let rig = Rig::two_fans();
+        rig.refuse(|write| *write == FanWrite::Auto(0));
+        assert!(hand_back_every_fan(rig.ec.as_ref()).is_err());
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(1)]);
     }
 
     #[test]
