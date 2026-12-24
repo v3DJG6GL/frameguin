@@ -45,7 +45,8 @@ pub trait Frameguin {
     /// Writes them back now where the switch is on; a blink paused for a
     /// sleep and the touchpad's mirrored settings are taken up either way.
     async fn restore(&self) -> zbus::Result<()>;
-    /// Ends a blink before a sleep, and starts none until the next restore.
+    /// Ends a blink before a sleep, and starts none until the next restore
+    /// or a minute has passed.
     async fn prepare_sleep(&self) -> zbus::Result<()>;
 }
 
