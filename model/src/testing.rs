@@ -5,12 +5,12 @@ use std::task::{Context, Poll, Waker};
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChargingLedControl, ChargingLedFeature,
-    ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState,
-    DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage, ExtenderState, Fan, FanDuty,
-    NO_CHARGE_LIMIT, PortSet, PortState, PortsControl, PowerLedControl, PowerLedFeature,
-    PowerLedLevel, PrivacyState, PrivacySwitchesControl, Sensor, SensorReading, Temperature,
-    ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
-    ThrottleSource, TouchpadControl, TouchscreenControl, UsbControl,
+    ChargingLedSide, ChassisControl, ChassisFeature, ChassisState, ClickForce, CurveSetting,
+    DeckMode, DeckState, DeviceError, DeviceResult, EcLog, EcLogControl, ExtenderStage,
+    ExtenderState, Fan, FanCurve, FanDuty, NO_CHARGE_LIMIT, PortSet, PortState, PortsControl,
+    PowerLedControl, PowerLedFeature, PowerLedLevel, PrivacyState, PrivacySwitchesControl, Sensor,
+    SensorReading, Temperature, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
+    Thresholds, Throttle, ThrottleSource, TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::fixtures::card;
@@ -98,6 +98,8 @@ pub(crate) struct Machine {
     pub(crate) thresholds: Cell<bool>,
     pub(crate) fan_duty: Cell<bool>,
     pub(crate) fan_shift: Cell<i16>,
+    pub(crate) fan_curve_offered: Cell<bool>,
+    pub(crate) fan_curve: RefCell<CurveSetting>,
     pub(crate) limit: Cell<u8>,
     pub(crate) cap: Cell<ChargeCurrentLimit>,
     pub(crate) haptic_intensity: Cell<u8>,
@@ -131,6 +133,11 @@ impl Default for Machine {
             thresholds: Cell::new(true),
             fan_duty: Cell::new(true),
             fan_shift: Cell::new(0),
+            fan_curve_offered: Cell::new(true),
+            fan_curve: RefCell::new(CurveSetting {
+                following: false,
+                curve: None,
+            }),
             limit: Cell::new(NO_CHARGE_LIMIT),
             cap: Cell::new(ChargeCurrentLimit::NoLimit),
             haptic_intensity: Cell::new(50),
@@ -406,6 +413,9 @@ impl ThermalControl for Machine {
             features.push(ThermalFeature::FanDuty);
         }
         features.push(ThermalFeature::Throttle);
+        if self.fan_curve_offered.get() {
+            features.extend([ThermalFeature::FanStart, ThermalFeature::FanCurve]);
+        }
         self.thermal.read(features)
     }
 
@@ -464,6 +474,20 @@ impl ThermalControl for Machine {
     async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()> {
         self.fan_shift.set(degrees);
         self.thermal.read(())
+    }
+
+    async fn fan_curve(&self) -> DeviceResult<CurveSetting> {
+        self.thermal.read(self.fan_curve.borrow().clone())
+    }
+
+    async fn set_fan_curve(&self, curve: Option<FanCurve>) -> DeviceResult<()> {
+        self.thermal.write()?;
+        let mut setting = self.fan_curve.borrow_mut();
+        setting.following = curve.is_some();
+        if curve.is_some() {
+            setting.curve = curve;
+        }
+        Ok(())
     }
 }
 

@@ -12,8 +12,10 @@
 
 mod control;
 mod error;
+mod fan_curve;
 mod vocabulary;
 
 pub use control::*;
 pub use error::*;
+pub use fan_curve::*;
 pub use vocabulary::*;

@@ -54,6 +54,14 @@ pub(crate) fn fan_duty(raw: &[u8]) -> Option<u8> {
     u8::try_from(percent).ok().filter(|percent| *percent <= 100)
 }
 
+/// `ec_params_pwm_set_fan_target_rpm_v1`: the target as a little-endian
+/// `u32`, then the fan's index, five bytes packed. `framework_lib` declares
+/// the struct without `repr(C)`, which leaves its field order unsettled.
+pub(crate) fn target_rpm_request(index: u8, rpm: u32) -> [u8; 5] {
+    let [a, b, c, d] = rpm.to_le_bytes();
+    [a, b, c, d, index]
+}
+
 /// The EC's `throttle_sources`, in the bit order one byte of
 /// `EC_CMD_GET_AP_THROTTLE_STATUS` carries them.
 const THROTTLE_SOURCES: [ThrottleSource; 5] = [
@@ -108,7 +116,15 @@ pub(crate) fn thresholds(index: u8, raw: RawThresholds) -> Thresholds {
 mod tests {
     use frameguin_contract::{Temperature, Thresholds, ThrottleSource};
 
-    use super::{RawThresholds, fan_duty, fan_rpm, temperature, thresholds, throttle_sources};
+    use super::{
+        RawThresholds, fan_duty, fan_rpm, target_rpm_request, temperature, thresholds,
+        throttle_sources,
+    };
+
+    #[test]
+    fn a_target_rpm_request_is_the_speed_then_the_fan_packed() {
+        assert_eq!(target_rpm_request(1, 0x0102_0304), [4, 3, 2, 1, 1]);
+    }
 
     #[test]
     fn a_throttle_byte_names_a_source_per_set_bit() {

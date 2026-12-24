@@ -1,0 +1,125 @@
+//! The thread a fan curve is followed on, and handing the fans back to the
+//! EC when the daemon is told to stop: a curve is a policy only a running
+//! daemon carries out.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use frameguin_contract::{DeviceError, DeviceResult};
+use frameguin_hardware::device::thermal::Fans;
+
+/// How often a curve reads the sensors and writes the fans.
+const TICK: Duration = Duration::from_secs(2);
+
+/// Ticks `fans` on a thread of its own — every hardware call blocks, and the
+/// bus's executor must not wait on one — from the moment it starts, so a
+/// curve taken up by a new daemon runs at once, stamping the idle clock
+/// while a curve is followed so the daemon does not exit from under it. A
+/// failure is logged when it starts and when it ends rather than every
+/// tick; a tick that panics hands the fans back to the EC and the next one
+/// tries again.
+///
+/// # Errors
+///
+/// Where the thread cannot be started. The caller treats that as fatal: a
+/// daemon taking a curve it can never tick would leave the fans at the one
+/// speed the setter wrote.
+pub fn follow(fans: Fans, last_used: Arc<Mutex<Instant>>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("fan curve".into())
+        .spawn(move || {
+            let mut failing = false;
+            loop {
+                if fans.curve_active() {
+                    *last_used.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                    match tick(&fans) {
+                        Ok(()) if failing => {
+                            eprintln!("following the fan curve again");
+                            failing = false;
+                        }
+                        Err(e) if !failing => {
+                            eprintln!("could not follow the fan curve: {e}");
+                            failing = true;
+                        }
+                        _ => {}
+                    }
+                } else {
+                    failing = false;
+                }
+                std::thread::sleep(TICK);
+            }
+        })
+        .map(drop)
+}
+
+/// One tick, a panic in it handing the fans back to the EC and answering as
+/// a failure that says whether the EC took them.
+fn tick(fans: &Fans) -> DeviceResult<()> {
+    catch_unwind(AssertUnwindSafe(|| fans.tick())).unwrap_or_else(|_| {
+        Err(DeviceError::Failed(match fans.hand_back() {
+            Ok(()) => "a tick panicked; the fans are back with the EC".into(),
+            Err(e) => format!("a tick panicked, and the fans could not be handed back: {e}"),
+        }))
+    })
+}
+
+/// Hands a followed curve's fans back to the EC for the daemon's exit,
+/// logging a refusal: nothing is left to report it to.
+pub fn release(fans: Option<&Fans>) {
+    if let Some(Err(e)) = fans.map(Fans::release) {
+        eprintln!("could not hand the fans back to the EC: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use frameguin_contract::{CurvePoint, DeviceError, FanCurve, Platform, ThermalControl};
+    use frameguin_hardware::device::thermal::Thermal;
+    use frameguin_hardware::testing::{FanWrite, Memory, Vents, mirrors, ready};
+
+    use super::tick;
+
+    fn tick_told(refuses: fn(&FanWrite) -> bool) -> (String, Vec<FanWrite>) {
+        let vents = Arc::new(Vents::default());
+        let store = Arc::new(Memory::default());
+        let thermal = Thermal::new(
+            vents.clone(),
+            &mirrors(&store, None, None),
+            Platform::Laptop13ProUltra3,
+        )
+        .unwrap();
+        let points = [(40, 0), (80, 100)]
+            .map(|(celsius, percent)| CurvePoint { celsius, percent })
+            .to_vec();
+        ready(thermal.set_fan_curve(Some(FanCurve { points }))).unwrap();
+        vents.fan_writes();
+        *vents.refuses.lock().unwrap() = refuses;
+        let Err(DeviceError::Failed(told)) = tick(&thermal.fans().unwrap()) else {
+            panic!("the tick did not fail");
+        };
+        (told, vents.fan_writes())
+    }
+
+    #[test]
+    fn a_tick_that_panics_hands_the_fans_back() {
+        let (told, writes) = tick_told(|write| match write {
+            FanWrite::Rpm(..) => panic!("a write inside framework_lib"),
+            FanWrite::Auto(_) => false,
+        });
+        assert_eq!(writes, [FanWrite::Auto(0)]);
+        assert_eq!(told, "a tick panicked; the fans are back with the EC");
+    }
+
+    #[test]
+    fn a_hand_back_refused_after_a_panic_is_told_as_refused() {
+        let (told, writes) = tick_told(|write| match write {
+            FanWrite::Rpm(..) => panic!("a write inside framework_lib"),
+            FanWrite::Auto(_) => true,
+        });
+        assert_eq!(writes, []);
+        assert!(told.contains("could not be handed back"), "{told}");
+    }
+}

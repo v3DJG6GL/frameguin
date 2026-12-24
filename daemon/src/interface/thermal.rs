@@ -1,7 +1,8 @@
 //! `io.github.valeronm.Frameguin1.Thermal`.
 
 use frameguin_contract::{
-    FanDuty, ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    CurveSetting, FanCurve, FanDuty, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
+    Thresholds, Throttle,
 };
 use frameguin_hardware::device::thermal::Thermal;
 use frameguin_wire::fdo_error;
@@ -50,6 +51,22 @@ impl Served<Thermal> {
         self.authorized(&header)
             .await?
             .set_fan_shift(degrees)
+            .await
+            .map_err(fdo_error)
+    }
+
+    async fn get_fan_curve(&self) -> fdo::Result<CurveSetting> {
+        self.device().fan_curve().await.map_err(fdo_error)
+    }
+
+    async fn set_fan_curve(
+        &self,
+        curve: Option<FanCurve>,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.authorized(&header)
+            .await?
+            .set_fan_curve(curve)
             .await
             .map_err(fdo_error)
     }

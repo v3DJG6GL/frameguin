@@ -78,21 +78,25 @@ impl Daemon {
         } else {
             Ok(())
         };
+        let fans = interface::resume_fans(server).await;
         // Last, since a level written back ends a run for its whole wait.
         interface::resume_blink(server).await;
-        resent.and(restored).map_err(fdo_error)
+        resent.and(restored).and(fans).map_err(fdo_error)
     }
 
-    /// What `frameguin-sleep.service` calls on the way down: a blink hands
-    /// the power LED back, and none starts until [`Daemon::restore`] or a
-    /// minute has passed, so a prompt on the way down cannot hold it.
+    /// What `frameguin-sleep.service` calls on the way down: a followed
+    /// curve hands the fans back and a blink the power LED, and neither is
+    /// taken up again until [`Daemon::restore`] or a minute has passed, so
+    /// a tick or a prompt on the way down cannot hold them.
     async fn prepare_sleep(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<()> {
         self.service.authorize(&header).await?;
-        interface::suspend_blink(server).await.map_err(fdo_error)
+        let fans = interface::suspend_fans(server).await;
+        let blink = interface::suspend_blink(server).await;
+        fans.and(blink).map_err(fdo_error)
     }
 
     /// The daemon's version and the path it was started from. The path is the

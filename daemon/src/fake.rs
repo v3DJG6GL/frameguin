@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use frameguin_daemon::root;
+use frameguin_daemon::{curve, root};
+use frameguin_hardware::device::thermal::Thermal;
 use zbus::Connection;
 
 use crate::polkit::Polkit;
@@ -105,13 +106,20 @@ fn main() -> ExitCode {
     let polkit = Polkit {
         authorized: args.authorized,
     };
+    let last_used = Arc::new(Mutex::new(Instant::now()));
+    if let Some(fans) = detected.devices.thermal.as_ref().and_then(Thermal::fans)
+        && let Err(e) = curve::follow(fans, last_used.clone())
+    {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     let served = zbus::block_on(async move {
         let conn = Connection::system().await?;
         conn.object_server().at(POLKIT_PATH, polkit).await?;
         // A bus that already has a polkit refuses this name, which is what
         // keeps the fake off a real system bus.
         conn.request_name(POLKIT_NAME).await?;
-        root::serve(&conn, Arc::new(Mutex::new(Instant::now())), detected).await?;
+        root::serve(&conn, last_used, detected).await?;
         Ok::<_, zbus::Error>(conn)
     });
     match served {

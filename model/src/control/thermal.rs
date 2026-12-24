@@ -1,11 +1,11 @@
-//! The EC's temperature sensors and fans: their reads, and where
-//! the fan starts.
+//! The EC's temperature sensors and fans: their reads, where the fan starts,
+//! and the curve the daemon runs it along in place of the EC.
 
 use std::rc::Rc;
 
 use frameguin_contract::{
-    DeviceResult as Result, FanDuty, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
-    Thresholds, Throttle,
+    CurveSetting, DeviceResult as Result, FanCurve, FanDuty, ThermalControl, ThermalFeature,
+    ThermalLayout, ThermalState, Thresholds, Throttle,
 };
 
 use super::present;
@@ -61,11 +61,20 @@ impl<C: ThermalControl> Thermal<C> {
     pub async fn set_fan_shift(&self, degrees: i16) -> Result<()> {
         self.control.set_fan_shift(degrees).await
     }
+
+    pub async fn fan_curve(&self) -> Result<CurveSetting> {
+        self.control.fan_curve().await
+    }
+
+    /// None hands the fan back to the EC.
+    pub async fn set_fan_curve(&self, curve: Option<&FanCurve>) -> Result<()> {
+        self.control.set_fan_curve(curve.cloned()).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use frameguin_contract::{DeviceError, ThermalFeature};
+    use frameguin_contract::{CurvePoint, CurveSetting, DeviceError, FanCurve, ThermalFeature};
 
     use super::Thermal;
     use crate::testing::{Machine, absent, ready};
@@ -83,6 +92,35 @@ mod tests {
         let thermal = ready(Thermal::detect(&Machine::new())).unwrap().unwrap();
         ready(thermal.set_fan_shift(-5)).unwrap();
         assert_eq!(ready(thermal.fan_shift()), Ok(Some(-5)));
+    }
+
+    #[test]
+    fn a_curve_set_is_the_one_read_back_and_kept_once_the_ec_runs_the_fan() {
+        let thermal = ready(Thermal::detect(&Machine::new())).unwrap().unwrap();
+        assert!(thermal.has(ThermalFeature::FanCurve));
+        let curve = FanCurve {
+            points: vec![
+                CurvePoint {
+                    celsius: 40,
+                    percent: 0,
+                },
+                CurvePoint {
+                    celsius: 80,
+                    percent: 100,
+                },
+            ],
+        };
+        ready(thermal.set_fan_curve(Some(&curve))).unwrap();
+        let following = ready(thermal.fan_curve()).unwrap();
+        assert!(following.following);
+        ready(thermal.set_fan_curve(None)).unwrap();
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: false,
+                curve: Some(curve)
+            })
+        );
     }
 
     #[test]

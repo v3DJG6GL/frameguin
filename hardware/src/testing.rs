@@ -1157,8 +1157,16 @@ pub fn fans(spinning: &[u16]) -> Vec<u16> {
 }
 
 /// An EC answering every thermal read, one of its sensors unpowered.
+/// A write [`Vents`] took for one fan.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FanWrite {
+    Rpm(u8, u32),
+    Auto(u8),
+}
+
 pub struct Vents {
-    pub sensors: Vec<u8>,
+    /// The memmap's sensor bytes, which a test can move between reads.
+    pub sensors: Mutex<Vec<u8>>,
     pub fans: Vec<u16>,
     /// Firmware whose memmap does not answer.
     pub refusing: bool,
@@ -1181,9 +1189,39 @@ pub struct Vents {
     /// How many threshold, fan duty and throttle reads fail before the EC
     /// answers them.
     pub failing_first: Mutex<u8>,
+    /// False for firmware without the per-fan target and auto commands.
+    pub drives: bool,
+    /// The fan writes the firmware refuses, which a test can change between
+    /// writes.
+    pub refuses: Mutex<fn(&FanWrite) -> bool>,
+    pub fan_writes: Mutex<Vec<FanWrite>>,
 }
 
 impl Vents {
+    fn fan_write(&self, write: FanWrite) -> DeviceResult<()> {
+        let refuses = *self.refuses.lock().unwrap();
+        if refuses(&write) {
+            return Err(DeviceError::Failed("invalid command".into()));
+        }
+        self.fan_writes.lock().unwrap().push(write);
+        Ok(())
+    }
+
+    /// Every fan write taken since the last call.
+    pub fn fan_writes(&self) -> Vec<FanWrite> {
+        std::mem::take(&mut *self.fan_writes.lock().unwrap())
+    }
+
+    /// Sets every present sensor's reading.
+    pub fn read_kelvin(&self, kelvin: u16) {
+        let byte = u8::try_from(kelvin - 200).unwrap();
+        for sensor in self.sensors.lock().unwrap().iter_mut() {
+            if *sensor < 0xfc {
+                *sensor = byte;
+            }
+        }
+    }
+
     fn fails_this_read(&self) -> bool {
         let mut left = self.failing_first.lock().unwrap();
         let fails = *left > 0;
@@ -1195,7 +1233,7 @@ impl Vents {
 impl Default for Vents {
     fn default() -> Self {
         Self {
-            sensors: vec![140, 0xff, 0xfd, 0xff],
+            sensors: Mutex::new(vec![140, 0xff, 0xfd, 0xff]),
             fans: fans(&[2400]),
             refusing: false,
             thresholds: Some(RawThresholds {
@@ -1211,6 +1249,9 @@ impl Default for Vents {
             settable: true,
             refusing_writes: Mutex::default(),
             failing_first: Mutex::new(0),
+            drives: true,
+            refuses: Mutex::new(|_| false),
+            fan_writes: Mutex::default(),
         }
     }
 }
@@ -1220,7 +1261,7 @@ impl ThermalEc for Vents {
         if self.refusing {
             return Err(DeviceError::Failed("no memmap".into()));
         }
-        Ok((self.sensors.clone(), self.fans.clone()))
+        Ok((self.sensors.lock().unwrap().clone(), self.fans.clone()))
     }
 
     fn sensor_name(&self, index: u8) -> DeviceResult<String> {
@@ -1280,5 +1321,17 @@ impl ThermalEc for Vents {
         self.throttle
             .filter(|_| !self.fails_this_read())
             .ok_or_else(|| DeviceError::Failed("invalid command".into()))
+    }
+
+    fn set_fan_rpm(&self, index: u8, rpm: u32) -> DeviceResult<()> {
+        self.fan_write(FanWrite::Rpm(index, rpm))
+    }
+
+    fn set_fan_auto(&self, index: u8) -> DeviceResult<()> {
+        self.fan_write(FanWrite::Auto(index))
+    }
+
+    fn drives_fans(&self) -> bool {
+        self.drives
     }
 }

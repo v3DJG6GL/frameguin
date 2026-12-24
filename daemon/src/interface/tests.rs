@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use async_io::Async;
 use frameguin_contract::{
     BatteryFeature, Board, ChargeCurrentLimit, ChargeLimiter, ChargingLedFeature, ChargingLedSide,
-    ChassisFeature, ClickForce, DeckMode, DeckState, DeviceError, OffRefusal, Platform, PortMask,
-    PortPartner, PowerLedControl, PowerLedFeature, PowerLedLevel, PowerOffCause, ResetReason,
-    Temperature, ThermalFeature, Throttle, VENDOR,
+    ChassisFeature, ClickForce, CurvePoint, CurveSetting, DeckMode, DeckState, DeviceError,
+    FanCurve, OffRefusal, Platform, PortMask, PortPartner, PowerLedControl, PowerLedFeature,
+    PowerLedLevel, PowerOffCause, ResetReason, Temperature, ThermalFeature, Throttle, VENDOR,
 };
 use frameguin_hardware::blink::{Event, PHASE, Schedule};
 use frameguin_hardware::device::Devices;
@@ -29,9 +29,10 @@ use frameguin_hardware::mirror::Mirrors;
 use frameguin_hardware::part::Identity;
 use frameguin_hardware::restore::Restore;
 use frameguin_hardware::testing::{
-    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, Gauge, Haptic, Hub, LedEc, Leds, Log, Memory,
-    ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents, battery_identity,
-    block, cap, display_identity, mirrors, product, ready, touchpad_identity, writes,
+    Connectors, Cover, EC_BOOT, EXTENDER, EcCharger, FanWrite, Gauge, Haptic, Hub, LedEc, Leds,
+    Log, Memory, ONE_MONITOR, OTHER_SYSTEMS, Route, Screens, Sides, Sliders, Uptime, Vents,
+    battery_identity, block, cap, display_identity, mirrors, product, ready, touchpad_identity,
+    writes,
 };
 use frameguin_wire::{FrameguinProxy, Proxies, from_bus_error, proxy};
 use futures_lite::future::{block_on, or};
@@ -324,7 +325,8 @@ fn every_getter_answers_through_its_proxy() {
                 ThermalFeature::Thresholds,
                 ThermalFeature::FanDuty,
                 ThermalFeature::Throttle,
-                ThermalFeature::FanStart
+                ThermalFeature::FanStart,
+                ThermalFeature::FanCurve
             ]
         );
         let state = p.thermal.get_state().await.unwrap();
@@ -332,6 +334,7 @@ fn every_getter_answers_through_its_proxy() {
         assert_eq!(p.thermal.get_thresholds().await.unwrap().len(), 2);
         assert_eq!(p.thermal.get_fan_duties().await.unwrap()[0].percent, 45);
         assert_eq!(p.thermal.get_throttle().await.unwrap(), Throttle::default());
+        assert!(!p.thermal.get_fan_curve().await.unwrap().following);
         assert_eq!(p.usb.get_attached().await.unwrap(), Hub::default().devices);
     });
 }
@@ -397,7 +400,30 @@ fn every_setter_writes_when_polkit_allows() {
         );
         p.chassis.reset_deck().await.unwrap();
         assert_eq!(p.chassis.get_deck_state().await.unwrap(), DeckState::On);
+        p.thermal.set_fan_curve(Some(ramp())).await.unwrap();
+        assert!(p.thermal.get_fan_curve().await.unwrap().following);
+        p.thermal.set_fan_curve(None).await.unwrap();
+        assert_eq!(
+            p.thermal.get_fan_curve().await.unwrap(),
+            CurveSetting {
+                following: false,
+                curve: Some(ramp())
+            }
+        );
     });
+}
+
+fn ramp() -> FanCurve {
+    curve(&[(40, 0), (80, 100)])
+}
+
+fn curve(pairs: &[(u8, u8)]) -> FanCurve {
+    FanCurve {
+        points: pairs
+            .iter()
+            .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+            .collect(),
+    }
 }
 
 #[test]
@@ -439,6 +465,14 @@ fn a_refused_write_leaves_the_device_untouched() {
         assert_eq!(p.chassis.get_deck_state().await.unwrap(), DeckState::On);
         assert!(denied(p.thermal.set_fan_shift(5).await));
         assert_eq!(p.thermal.get_fan_shift().await.unwrap(), Some(0));
+        assert!(denied(p.thermal.set_fan_curve(Some(ramp())).await));
+        assert_eq!(
+            p.thermal.get_fan_curve().await.unwrap(),
+            CurveSetting {
+                following: false,
+                curve: None
+            }
+        );
     });
 }
 
@@ -464,6 +498,9 @@ fn a_bad_argument_and_a_write_in_place_are_refused_where_polkit_refuses() {
         assert!(denied(p.chassis.set_deck_mode(DeckMode::Automatic).await));
         assert!(denied(p.thermal.set_fan_shift(6).await));
         assert!(denied(p.thermal.set_fan_shift(0).await));
+        let late = curve(&[(109, 0), (110, 100)]);
+        assert!(denied(p.thermal.set_fan_curve(Some(late)).await));
+        assert!(denied(p.thermal.set_fan_curve(None).await));
     });
 }
 
@@ -480,6 +517,8 @@ fn a_bad_argument_is_refused_once_authorized() {
         assert!(invalid(p.touchpad.set_haptic_intensity(33).await));
         assert!(invalid(p.ports.set_enabled(9, false).await));
         assert!(invalid(p.thermal.set_fan_shift(6).await));
+        let late = curve(&[(109, 0), (110, 100)]);
+        assert!(invalid(p.thermal.set_fan_curve(Some(late)).await));
     });
 }
 
@@ -608,6 +647,23 @@ fn a_start_no_shift_gives_crosses_as_none() {
     machine.vents.ramps.lock().unwrap().insert(0, (300, 348));
     machine.serve(true).run(|p| async move {
         assert_eq!(p.thermal.get_fan_shift().await.unwrap(), None);
+    });
+}
+
+#[test]
+fn a_curve_hands_the_fans_back_for_a_sleep_and_takes_them_up_on_the_restore() {
+    let machine = Machine::new();
+    let vents = machine.vents.clone();
+    machine.serve(true).run(|p| async move {
+        p.thermal.set_fan_curve(Some(ramp())).await.unwrap();
+        vents.fan_writes();
+        root(&p).await.prepare_sleep().await.unwrap();
+        assert_eq!(vents.fan_writes(), [FanWrite::Auto(0)]);
+        root(&p).await.restore().await.unwrap();
+        assert!(matches!(
+            vents.fan_writes().as_slice(),
+            [FanWrite::Rpm(0, _)]
+        ));
     });
 }
 

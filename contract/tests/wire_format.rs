@@ -5,10 +5,10 @@
 
 use frameguin_contract::{
     BatteryAlarm, BatteryCondition, BatteryFeature, BatteryInfo, BatteryState, Board,
-    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, DeckState,
-    ExtenderStage, ExtenderState, Fan, FanDuty, Identity, PartKind, Platform, PowerLedFeature,
-    PowerLedLevel, Sensor, SensorReading, Temperature, ThermalFeature, ThermalLayout, ThermalState,
-    Thresholds, VENDOR,
+    ChargeCurrentLimit, ChargeFlow, ChargeLimiter, ChassisFeature, ClickForce, CurvePoint,
+    CurveSetting, DeckState, ExtenderStage, ExtenderState, Fan, FanCurve, FanDuty, Identity,
+    PartKind, Platform, PowerLedFeature, PowerLedLevel, Sensor, SensorReading, Temperature,
+    ThermalFeature, ThermalLayout, ThermalState, Thresholds, VENDOR,
 };
 use zvariant::serialized::Context;
 use zvariant::{LE, Type, to_bytes};
@@ -206,12 +206,16 @@ fn the_thermal_shapes_are_the_ones_the_methods_declare() {
     assert_eq!(FanDuty::SIGNATURE, "(yy)");
     assert_eq!(ThermalState::SIGNATURE, "(a(y(sq))a(yq))");
     assert_eq!(Thresholds::SIGNATURE, "(yaqaqaqaqaq)");
+    assert_eq!(CurvePoint::SIGNATURE, "(yy)");
+    assert_eq!(FanCurve::SIGNATURE, "(a(yy))");
+    assert_eq!(CurveSetting::SIGNATURE, "(ba(a(yy)))");
 }
 
 #[test]
 fn thermal_feature_names_are_kebab_case() {
     assert_eq!(wire_string(ThermalFeature::Thresholds), "thresholds");
     assert_eq!(wire_string(ThermalFeature::FanDuty), "fan-duty");
+    assert_eq!(wire_string(ThermalFeature::FanCurve), "fan-curve");
 }
 
 #[test]
@@ -236,5 +240,34 @@ fn every_temperature_survives_the_bus() {
         Temperature::Uncalibrated,
     ] {
         assert_eq!(round_trip(temperature), temperature);
+    }
+}
+
+#[test]
+fn a_curve_setting_survives_the_bus_with_and_without_a_curve() {
+    let curve = FanCurve {
+        points: vec![
+            CurvePoint {
+                celsius: 40,
+                percent: 0,
+            },
+            CurvePoint {
+                celsius: 85,
+                percent: 100,
+            },
+        ],
+    };
+    for setting in [
+        CurveSetting {
+            following: true,
+            curve: Some(curve),
+        },
+        CurveSetting {
+            following: false,
+            curve: None,
+        },
+    ] {
+        let encoded = to_bytes(Context::new_dbus(LE, 0), &setting).unwrap();
+        assert_eq!(encoded.deserialize::<CurveSetting>().unwrap().0, setting);
     }
 }

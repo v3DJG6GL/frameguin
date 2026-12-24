@@ -261,6 +261,7 @@ fn machine(shape: &Shape, refusing: bool) -> Detected {
                 } else {
                     Vec::new()
                 }),
+                refuses: Mutex::new(if refusing { |_| true } else { |_| false }),
                 ..Vents::default()
             }),
             &mirrors,

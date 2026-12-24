@@ -11,6 +11,7 @@
 //! concrete type.
 
 use crate::error::DeviceResult;
+use crate::fan_curve::{CurveSetting, FanCurve};
 use crate::vocabulary::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
@@ -147,6 +148,16 @@ pub trait ThermalControl {
     /// leaves them.
     async fn fan_shift(&self) -> DeviceResult<Option<i16>>;
     async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()>;
+    /// Offered only under [`ThermalFeature::FanCurve`]: whether the daemon
+    /// runs the fan along a curve, and the curve last set. The fan start
+    /// stays in the EC either way, for the EC to run the fan by whenever the
+    /// daemon does not.
+    async fn fan_curve(&self) -> DeviceResult<CurveSetting>;
+    /// A curve has the daemon run the fan along it from now on, refused where
+    /// [`FanCurve::check`] refuses it; None hands the fan back to the EC and
+    /// keeps the curve. The EC still throttles and shuts down on its own
+    /// thresholds while a curve runs.
+    async fn set_fan_curve(&self, curve: Option<FanCurve>) -> DeviceResult<()>;
 }
 
 /// What is plugged straight into the machine's USB root ports. Read-only,

@@ -5,11 +5,11 @@
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryControl, BatteryFeature, BatteryInfo, Board, BoardControl,
     ChargeCurrentLimit, ChargeLimiter, ChargingLedControl, ChargingLedFeature, ChargingLedSide,
-    ChassisControl, ChassisFeature, ChassisState, ClickForce, DeckMode, DeckState, DeviceResult,
-    EcLog, EcLogControl, ExtenderState, FanDuty, PortSet, PortState, PortsControl, PowerLedControl,
-    PowerLedFeature, PowerLedLevel, PrivacyState, PrivacySwitchesControl, ThermalControl,
-    ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle, TouchpadControl,
-    TouchscreenControl, UsbControl,
+    ChassisControl, ChassisFeature, ChassisState, ClickForce, CurveSetting, DeckMode, DeckState,
+    DeviceResult, EcLog, EcLogControl, ExtenderState, FanCurve, FanDuty, PortSet, PortState,
+    PortsControl, PowerLedControl, PowerLedFeature, PowerLedLevel, PrivacyState,
+    PrivacySwitchesControl, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
+    Thresholds, Throttle, TouchpadControl, TouchscreenControl, UsbControl,
 };
 
 use crate::{FrameguinProxy, Proxies, from_bus_error, proxy};
@@ -210,6 +210,14 @@ impl ThermalControl for Bus {
 
     async fn set_fan_shift(&self, degrees: i16) -> DeviceResult<()> {
         call(self.devices.thermal.set_fan_shift(degrees)).await
+    }
+
+    async fn fan_curve(&self) -> DeviceResult<CurveSetting> {
+        call(self.devices.thermal.get_fan_curve()).await
+    }
+
+    async fn set_fan_curve(&self, curve: Option<FanCurve>) -> DeviceResult<()> {
+        call(self.devices.thermal.set_fan_curve(curve)).await
     }
 }
 

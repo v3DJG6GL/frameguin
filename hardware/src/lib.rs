@@ -32,6 +32,7 @@
 //! chip's registers say limits the charge rate, `platform` which board the
 //! DMI strings name, `extender` what the battery extender command carries,
 //! `fan_start` where the EC's fan curve starts and how far it was moved,
+//! `fan_curve` what speed a curve of the daemon's asks of a fan,
 //! `edid` what a panel's own block says it is, `state` the store for what
 //! cannot be read back, what was asked for and factory values a write
 //! replaces, `lifetime` what holds a
@@ -67,6 +68,7 @@ pub(crate) mod ec_log;
 pub(crate) mod edid;
 pub(crate) mod esrt;
 pub(crate) mod extender;
+pub(crate) mod fan_curve;
 pub(crate) mod fan_start;
 pub(crate) mod gpio;
 pub(crate) mod led;

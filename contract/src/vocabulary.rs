@@ -595,6 +595,8 @@ pub enum ThermalFeature {
     Throttle,
     /// Moving the temperatures the fan starts at.
     FanStart,
+    /// A fan curve the daemon follows in place of the EC's own fan logic.
+    FanCurve,
 }
 
 /// What the EC throttles the processor on account of.

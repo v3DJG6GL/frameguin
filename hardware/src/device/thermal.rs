@@ -1,22 +1,61 @@
-//! The EC's temperature sensors and fans, and where the fan starts.
+//! The EC's temperature sensors and fans, where the fan starts, and the fan
+//! curve the daemon runs the fan along in place of the EC.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use frameguin_contract::{
-    Board, DeviceError, DeviceResult, Fan, FanDuty, MAX_FAN_SHIFT, MIN_FAN_SHIFT, Platform, Sensor,
-    SensorReading, ThermalControl, ThermalFeature, ThermalLayout, ThermalState, Thresholds,
-    Throttle,
+    Board, CurvePoint, CurveSetting, DeviceError, DeviceResult, Fan, FanCurve, FanDuty,
+    MAX_FAN_SHIFT, MIN_FAN_SHIFT, Platform, Sensor, SensorReading, ThermalControl, ThermalFeature,
+    ThermalLayout, ThermalState, Thresholds, Throttle, curve_input, kelvin_to_celsius,
 };
 
 use crate::ec::{Ec, ThermalEc};
+use crate::fan_curve::{self, CurveStepper, Speeds};
 use crate::fan_start::{self, Factory, Ramp};
 use crate::mirror::Mirrors;
 use crate::restore::{Restorable, Wanted};
-use crate::state::Store;
+use crate::state::{Setting, Store, Stored};
 use crate::thermal;
 
 const KEY_FACTORY: &str = "fan_factory";
 const KEY_SHIFT: &str = "fan_shift";
+const KEY_CURVE: &str = "fan_curve";
+const KEY_FOLLOWED: &str = "fan_curve_followed";
+
+/// How long a curve stays paused for a sleep that has not been followed by
+/// a restore: long enough to cover the way down, short enough that a sleep
+/// called off does not leave the curve stopped. Counted on the monotonic
+/// clock, so time asleep does not run it down.
+const SLEEP_PAUSE: Duration = Duration::from_mins(1);
+
+/// `40/0,60/40`; a curve that fails its check is not one the store names.
+impl Stored for FanCurve {
+    fn from_stored(value: &str) -> Option<Self> {
+        let curve = Self {
+            points: value
+                .split(',')
+                .map(|point| {
+                    let (celsius, percent) = point.split_once('/')?;
+                    Some(CurvePoint {
+                        celsius: celsius.parse().ok()?,
+                        percent: percent.parse().ok()?,
+                    })
+                })
+                .collect::<Option<_>>()?,
+        };
+        curve.check().ok().map(|()| curve)
+    }
+
+    fn stored(&self) -> String {
+        let points: Vec<String> = self
+            .points
+            .iter()
+            .map(|point| format!("{}/{}", point.celsius, point.percent))
+            .collect();
+        points.join(",")
+    }
+}
 
 pub struct Thermal {
     ec: Arc<dyn ThermalEc>,
@@ -24,6 +63,9 @@ pub struct Thermal {
     features: Vec<ThermalFeature>,
     store: Arc<dyn Store>,
     wanted_shift: Wanted<i16>,
+    /// None on a board whose fan speeds are not known, or with no fan or no
+    /// sensor to steer one by.
+    fans: Option<Fans>,
 }
 
 impl Thermal {
@@ -33,7 +75,11 @@ impl Thermal {
 
     /// None where the memmap does not answer or reports no sensor and no
     /// fan. The thresholds, the fan duty and the throttle are each probed by
-    /// their getter's own read.
+    /// their getter's own read; the curve, whose writes have no readback, by
+    /// asking the firmware for both commands, and only where the fan start
+    /// is offered, the boards with fan logic of their own being untried. A
+    /// curve whose switch is on is taken up again, and handed back where it
+    /// is not offered this run.
     pub fn new(ec: Arc<dyn ThermalEc>, mirrors: &Mirrors, platform: Platform) -> Option<Self> {
         let (bytes, words) = ec.thermal_memmap().ok()?;
         let sensors: Vec<Sensor> = (0u8..)
@@ -66,17 +112,39 @@ impl Thermal {
         if ec.throttle().is_ok() {
             features.push(ThermalFeature::Throttle);
         }
+        let layout = ThermalLayout { sensors, fans };
+        let fans = fan_curve::speeds(platform)
+            .filter(|_| !layout.fans.is_empty() && !layout.sensors.is_empty())
+            .map(|speeds| Fans::new(ec.clone(), &layout, speeds, mirrors));
         let mut thermal = Self {
             ec,
-            layout: ThermalLayout { sensors, fans },
+            layout,
             features,
             store: mirrors.store(),
             wanted_shift: mirrors.wanted(KEY_SHIFT),
+            fans,
         };
         if fan_start::stock_fan_logic(platform) && thermal.fan_start_moves() {
             thermal.features.push(ThermalFeature::FanStart);
+            if thermal.fans.is_some() && thermal.ec.drives_fans() {
+                thermal.features.push(ThermalFeature::FanCurve);
+            }
+        }
+        if let Some(fans) = &thermal.fans {
+            fans.take_up(thermal.features.contains(&ThermalFeature::FanCurve));
         }
         Some(thermal)
+    }
+
+    /// The handle a curve is followed through, for whoever ticks it.
+    pub fn fans(&self) -> Option<Fans> {
+        self.fans.clone()
+    }
+
+    fn driver(&self) -> DeviceResult<&Fans> {
+        self.fans.as_ref().ok_or_else(|| {
+            DeviceError::NotSupported("no fan curve is known for this board's fan".into())
+        })
     }
 
     fn fan_start_moves(&self) -> bool {
@@ -133,6 +201,307 @@ struct FanStart {
     shift: Option<i16>,
 }
 
+/// Who runs the fans, shared by the device's setter and whoever ticks a
+/// curve, under one lock so a tick cannot land after a setter handed the
+/// fans back.
+#[derive(Clone)]
+pub struct Fans(Arc<Driver>);
+
+struct Driver {
+    ec: Arc<dyn ThermalEc>,
+    layout: ThermalLayout,
+    /// Read once: which sensors the EC's own logic weighs is fixed for its
+    /// run, and a moved fan start keeps both ends of a sensor's range.
+    thresholds: Vec<Thresholds>,
+    speeds: Speeds,
+    /// The curve last set, kept while the EC runs the fans.
+    curve: Setting<FanCurve>,
+    /// The switch: whether the daemon runs the fans, a policy it carries out
+    /// whenever it runs rather than a value the hardware holds.
+    followed: Setting<bool>,
+    held: Mutex<Driving>,
+}
+
+#[derive(Default)]
+struct Driving {
+    following: Option<Following>,
+    /// Set for the daemon's exit, after which no curve is taken: one landing
+    /// before the exit would be left with nobody to follow or hand it back.
+    released: bool,
+}
+
+struct Following {
+    curve: FanCurve,
+    stepper: CurveStepper,
+    /// Until when a tick leaves the fans to the EC, set for a sleep.
+    paused_until: Option<Instant>,
+}
+
+impl Following {
+    fn new(curve: FanCurve) -> Self {
+        Self {
+            curve,
+            stepper: CurveStepper::default(),
+            paused_until: None,
+        }
+    }
+}
+
+impl Fans {
+    fn new(
+        ec: Arc<dyn ThermalEc>,
+        layout: &ThermalLayout,
+        speeds: Speeds,
+        mirrors: &Mirrors,
+    ) -> Self {
+        let thresholds = read_thresholds(ec.as_ref(), layout).unwrap_or_default();
+        Self(Arc::new(Driver {
+            ec,
+            layout: layout.clone(),
+            thresholds,
+            speeds,
+            curve: mirrors.setting(KEY_CURVE),
+            followed: mirrors.setting(KEY_FOLLOWED),
+            held: Mutex::default(),
+        }))
+    }
+
+    /// For a daemon's start: a curve whose switch is on is followed again
+    /// from the next tick where `offered`, and its fans are handed back
+    /// otherwise, which a daemon that died holding them would have left.
+    fn take_up(&self, offered: bool) {
+        let driver = &self.0;
+        if !driver.followed.current().unwrap_or(false) {
+            return;
+        }
+        match driver.curve.current().filter(|_| offered) {
+            Some(curve) => self.held().following = Some(Following::new(curve)),
+            None => {
+                let _ = driver.each_fan(|fan| driver.ec.set_fan_auto(fan));
+            }
+        }
+    }
+
+    pub fn curve_active(&self) -> bool {
+        self.held().following.is_some()
+    }
+
+    /// One step along the curve, where one is followed. Every fan is written
+    /// every tick, the write being a state assertion: it is what takes the
+    /// fans back after the EC handed them to its own logic on a resume.
+    pub fn tick(&self) -> DeviceResult<()> {
+        self.tick_at(Instant::now())
+    }
+
+    fn tick_at(&self, now: Instant) -> DeviceResult<()> {
+        let mut held = self.held();
+        match held.following.as_mut() {
+            Some(following) if following.paused_until.is_some_and(|until| now < until) => Ok(()),
+            Some(following) => {
+                following.paused_until = None;
+                self.0.follow_or_hand_back(following)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Hands every fan back to the EC for a sleep: the EC keeps a set speed
+    /// through modern standby, so the fans would run on in a bag. A curve is
+    /// kept and its ticks paused until [`Fans::resume`], or for
+    /// [`SLEEP_PAUSE`] where no resume comes, whether or not the EC takes
+    /// the write.
+    pub fn suspend(&self) -> DeviceResult<()> {
+        self.suspend_at(Instant::now())
+    }
+
+    fn suspend_at(&self, now: Instant) -> DeviceResult<()> {
+        let driver = &self.0;
+        let mut held = self.held();
+        let Some(following) = held.following.as_mut() else {
+            return Ok(());
+        };
+        following.paused_until = Some(now + SLEEP_PAUSE);
+        following.stepper.reset();
+        driver.each_fan(|fan| driver.ec.set_fan_auto(fan))
+    }
+
+    /// Takes a paused curve's fans back at once, for the way up from a
+    /// sleep.
+    pub fn resume(&self) -> DeviceResult<()> {
+        let mut held = self.held();
+        match held.following.as_mut() {
+            Some(following) if following.paused_until.is_some() => {
+                following.paused_until = None;
+                self.0.follow_or_hand_back(following)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Hands a followed curve's fans back to the EC for the daemon's exit,
+    /// keeping the switch on for the next daemon to take the curve up; no
+    /// curve is taken from here on.
+    pub fn release(&self) -> DeviceResult<()> {
+        let mut held = self.held();
+        held.released = true;
+        if held.following.take().is_some() {
+            self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))?;
+        }
+        Ok(())
+    }
+
+    /// Hands a followed curve's fans back to the EC for now, keeping the
+    /// curve: for a tick that failed in a way nothing here could report.
+    pub fn hand_back(&self) -> DeviceResult<()> {
+        let mut held = self.held();
+        let Some(following) = held.following.as_mut() else {
+            return Ok(());
+        };
+        following.stepper.reset();
+        self.0.each_fan(|fan| self.0.ec.set_fan_auto(fan))
+    }
+
+    fn held(&self) -> MutexGuard<'_, Driving> {
+        self.0.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn setting(&self) -> CurveSetting {
+        CurveSetting {
+            following: self.curve_active(),
+            curve: self.0.curve.current(),
+        }
+    }
+
+    /// The switch and the curve are recorded before the first write, so a
+    /// daemon dying after it leaves a record for its stop to hand the fans
+    /// back by; a write the EC refuses puts both back.
+    fn follow_curve(&self, curve: FanCurve) -> DeviceResult<()> {
+        let driver = &self.0;
+        let mut held = self.held();
+        if held.released {
+            return Err(DeviceError::Failed(
+                "the fans have been handed back for the daemon's exit".into(),
+            ));
+        }
+        if let Some(following) = held.following.as_mut().filter(|f| f.curve == curve) {
+            following.paused_until = None;
+            return Ok(());
+        }
+        let before = (driver.followed.current(), driver.curve.current());
+        driver.followed.set(Some(&true));
+        driver.curve.set(Some(&curve));
+        let mut following = Following::new(curve);
+        match driver.follow(&mut following) {
+            Ok(()) => {
+                held.following = Some(following);
+                Ok(())
+            }
+            Err(e) => {
+                driver.followed.set(before.0.as_ref());
+                driver.curve.set(before.1.as_ref());
+                // A curve still held takes the fans back on its next tick.
+                if held.following.is_none() {
+                    let _ = driver.each_fan(|fan| driver.ec.set_fan_auto(fan));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Always written, the fans having perhaps been taken by something other
+    /// than this daemon; a refusal leaves the curve running them.
+    fn hand_over(&self) -> DeviceResult<()> {
+        let driver = &self.0;
+        let mut held = self.held();
+        driver.each_fan(|fan| driver.ec.set_fan_auto(fan))?;
+        held.following = None;
+        driver.followed.set(None);
+        Ok(())
+    }
+}
+
+impl Driver {
+    /// Every fan is written whatever another refused, and the first refusal
+    /// is returned.
+    fn each_fan(&self, write: impl Fn(u8) -> DeviceResult<()>) -> DeviceResult<()> {
+        self.layout
+            .fans
+            .iter()
+            .map(|fan| write(*fan))
+            .fold(Ok(()), Result::and)
+    }
+
+    /// A step along a curve already followed, which gives the fans to the
+    /// EC where it cannot be made: the speed last written would otherwise
+    /// hold for as long as the EC refuses.
+    fn follow_or_hand_back(&self, following: &mut Following) -> DeviceResult<()> {
+        let outcome = self.follow(following);
+        if outcome.is_err() {
+            following.stepper.reset();
+            let _ = self.each_fan(|fan| self.ec.set_fan_auto(fan));
+        }
+        outcome
+    }
+
+    fn follow(&self, following: &mut Following) -> DeviceResult<()> {
+        let state = read_state(self.ec.as_ref(), &self.layout)?;
+        let Some(kelvin) = curve_input(&state, &self.thresholds) else {
+            // With nothing to steer by, the EC's own logic is safer than a
+            // speed held blind.
+            following.stepper.reset();
+            return self.each_fan(|fan| self.ec.set_fan_auto(fan));
+        };
+        let percent = following
+            .stepper
+            .next(kelvin_to_celsius(kelvin), &following.curve);
+        let rpm = self.speeds.rpm(percent);
+        self.each_fan(|fan| self.ec.set_fan_rpm(fan, rpm))?;
+        following.stepper.note_applied(percent);
+        Ok(())
+    }
+}
+
+/// Every sensor's, and an error where any will not answer.
+fn read_thresholds(ec: &dyn ThermalEc, layout: &ThermalLayout) -> DeviceResult<Vec<Thresholds>> {
+    layout
+        .sensors
+        .iter()
+        .map(|sensor| {
+            ec.thresholds(sensor.index)
+                .map(|raw| thermal::thresholds(sensor.index, raw))
+        })
+        .collect()
+}
+
+/// One pass over the memmap. A slot present at detection that reads as
+/// absent now is left out.
+fn read_state(ec: &dyn ThermalEc, layout: &ThermalLayout) -> DeviceResult<ThermalState> {
+    let (bytes, words) = ec.thermal_memmap()?;
+    let sensors = layout
+        .sensors
+        .iter()
+        .filter_map(|sensor| {
+            let byte = *bytes.get(usize::from(sensor.index))?;
+            Some(SensorReading {
+                index: sensor.index,
+                temperature: thermal::temperature(byte)?,
+            })
+        })
+        .collect();
+    let fans = layout
+        .fans
+        .iter()
+        .filter_map(|index| {
+            let word = *words.get(usize::from(*index))?;
+            Some(Fan {
+                index: *index,
+                rpm: thermal::fan_rpm(word)?,
+            })
+        })
+        .collect();
+    Ok(ThermalState { sensors, fans })
+}
+
 impl ThermalControl for Thermal {
     async fn features(&self) -> DeviceResult<Vec<ThermalFeature>> {
         Ok(self.features.clone())
@@ -142,46 +511,12 @@ impl ThermalControl for Thermal {
         Ok(self.layout.clone())
     }
 
-    /// A slot present at detection that reads as absent now is left out.
     async fn state(&self) -> DeviceResult<ThermalState> {
-        let (bytes, words) = self.ec.thermal_memmap()?;
-        let sensors = self
-            .layout
-            .sensors
-            .iter()
-            .filter_map(|sensor| {
-                let byte = *bytes.get(usize::from(sensor.index))?;
-                Some(SensorReading {
-                    index: sensor.index,
-                    temperature: thermal::temperature(byte)?,
-                })
-            })
-            .collect();
-        let fans = self
-            .layout
-            .fans
-            .iter()
-            .filter_map(|index| {
-                let word = *words.get(usize::from(*index))?;
-                Some(Fan {
-                    index: *index,
-                    rpm: thermal::fan_rpm(word)?,
-                })
-            })
-            .collect();
-        Ok(ThermalState { sensors, fans })
+        read_state(self.ec.as_ref(), &self.layout)
     }
 
     async fn thresholds(&self) -> DeviceResult<Vec<Thresholds>> {
-        self.layout
-            .sensors
-            .iter()
-            .map(|sensor| {
-                self.ec
-                    .thresholds(sensor.index)
-                    .map(|raw| thermal::thresholds(sensor.index, raw))
-            })
-            .collect()
+        read_thresholds(self.ec.as_ref(), &self.layout)
     }
 
     async fn fan_duties(&self) -> DeviceResult<Vec<FanDuty>> {
@@ -228,6 +563,20 @@ impl ThermalControl for Thermal {
         self.wanted_shift.set(Some(&degrees));
         Ok(())
     }
+
+    async fn fan_curve(&self) -> DeviceResult<CurveSetting> {
+        Ok(self.driver()?.setting())
+    }
+
+    async fn set_fan_curve(&self, curve: Option<FanCurve>) -> DeviceResult<()> {
+        match curve {
+            Some(curve) => {
+                curve.check()?;
+                self.driver()?.follow_curve(curve)
+            }
+            None => self.driver()?.hand_over(),
+        }
+    }
 }
 
 impl Restorable for Thermal {
@@ -252,15 +601,20 @@ impl Restorable for Thermal {
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use std::time::{Duration, Instant};
+
     use frameguin_contract::{
-        DeviceError, Fan, FanDuty, Platform, Sensor, SensorReading, Temperature, ThermalControl,
-        ThermalFeature, ThermalLayout, Throttle, ThrottleSource,
+        CurvePoint, CurveSetting, DeviceError, Fan, FanCurve, FanDuty, Platform, Sensor,
+        SensorReading, Temperature, ThermalControl, ThermalFeature, ThermalLayout, Throttle,
+        ThrottleSource,
     };
 
     use super::{KEY_FACTORY, Thermal};
     use crate::ec::ThermalEc;
+    use crate::fan_curve::speeds;
     use crate::restore::Restorable;
-    use crate::testing::{Memory, Vents, fans, mirrors, ready};
+    use crate::state::{Store, Stored};
+    use crate::testing::{FanWrite, Memory, Vents, fans, mirrors, ready};
 
     fn read_only(vents: Vents) -> Option<Thermal> {
         let mirrors = mirrors(&Arc::new(Memory::default()), None, None);
@@ -691,10 +1045,358 @@ mod tests {
     #[test]
     fn a_memmap_reporting_nothing_present_is_no_device() {
         let vents = Vents {
-            sensors: vec![0xff; 16],
+            sensors: Mutex::new(vec![0xff; 16]),
             fans: fans(&[]),
             ..Vents::default()
         };
         assert!(read_only(vents).is_none());
+    }
+
+    const BOARD: Platform = Platform::Laptop13ProUltra3;
+    const READ_CELSIUS: i32 = 67;
+    const HOTTER_KELVIN: u16 = 358;
+    const HOTTER_CELSIUS: i32 = 85;
+
+    fn curve(pairs: &[(u8, u8)]) -> FanCurve {
+        FanCurve {
+            points: pairs
+                .iter()
+                .map(|&(celsius, percent)| CurvePoint { celsius, percent })
+                .collect(),
+        }
+    }
+
+    fn ramp() -> FanCurve {
+        curve(&[(40, 0), (80, 100)])
+    }
+
+    fn rpm_at(curve: &FanCurve, celsius: i32) -> u32 {
+        speeds(BOARD).unwrap().rpm(curve.percent_at(celsius))
+    }
+
+    struct Rig {
+        store: Arc<Memory>,
+        ec: Arc<Vents>,
+    }
+
+    impl Rig {
+        fn new(vents: Vents) -> Self {
+            Self {
+                store: Arc::default(),
+                ec: Arc::new(vents),
+            }
+        }
+
+        fn daemon(&self) -> Thermal {
+            let mirrors = mirrors(&self.store, None, None);
+            Thermal::new(self.ec.clone(), &mirrors, BOARD).unwrap()
+        }
+
+        fn two_fans() -> Self {
+            Self::new(Vents {
+                fans: fans(&[2400, 2600]),
+                ..Vents::default()
+            })
+        }
+
+        fn refuse(&self, refuses: fn(&FanWrite) -> bool) {
+            *self.ec.refuses.lock().unwrap() = refuses;
+        }
+    }
+
+    fn offers_curve(thermal: &Thermal) -> bool {
+        ready(thermal.features())
+            .unwrap()
+            .contains(&ThermalFeature::FanCurve)
+    }
+
+    #[test]
+    fn a_curve_is_offered_only_where_the_fan_start_is_and_the_firmware_drives_fans() {
+        assert!(offers_curve(&Rig::new(Vents::default()).daemon()));
+        let undriven = Rig::new(Vents {
+            drives: false,
+            ..Vents::default()
+        });
+        assert!(!offers_curve(&undriven.daemon()));
+        let unnamed = Rig::new(Vents {
+            names: [(SECOND, String::new())].into(),
+            ..Vents::default()
+        });
+        assert!(!offers_curve(&unnamed.daemon()));
+        let mirrors = mirrors(&Arc::new(Memory::default()), None, None);
+        let own_logic = Thermal::new(
+            Arc::new(Vents::default()),
+            &mirrors,
+            Platform::Laptop16AmdAi300,
+        )
+        .unwrap();
+        assert!(!offers_curve(&own_logic));
+        assert!(own_logic.fans().is_none());
+    }
+
+    #[test]
+    fn a_curve_runs_every_fan_at_the_speed_its_share_maps_to() {
+        let rig = Rig::two_fans();
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let rpm = rpm_at(&ramp(), READ_CELSIUS);
+        assert_eq!(
+            rig.ec.fan_writes(),
+            [FanWrite::Rpm(0, rpm), FanWrite::Rpm(1, rpm)]
+        );
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: true,
+                curve: Some(ramp())
+            })
+        );
+    }
+
+    #[test]
+    fn a_curve_turned_off_hands_every_fan_back_and_is_kept() {
+        let rig = Rig::two_fans();
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        rig.ec.fan_writes();
+        ready(thermal.set_fan_curve(None)).unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: false,
+                curve: Some(ramp())
+            })
+        );
+        ready(thermal.set_fan_curve(None)).unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0), FanWrite::Auto(1)]);
+        assert!(rig.store.get("fan_curve_followed").is_none());
+    }
+
+    #[test]
+    fn a_curve_never_set_is_none() {
+        let thermal = Rig::new(Vents::default()).daemon();
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: false,
+                curve: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_curve_short_of_full_speed_at_100_degrees_is_refused_before_anything_is_written() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        for late in [curve(&[(109, 0), (110, 100)]), curve(&[(40, 0), (90, 50)])] {
+            assert!(matches!(
+                ready(thermal.set_fan_curve(Some(late))),
+                Err(DeviceError::InvalidArgs(_))
+            ));
+        }
+        assert_eq!(rig.ec.fan_writes(), []);
+        assert!(rig.store.get("fan_curve_followed").is_none());
+    }
+
+    #[test]
+    fn a_first_write_refused_leaves_the_switch_off_and_the_fans_with_the_ec() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        rig.refuse(|write| matches!(write, FanWrite::Rpm(..)));
+        assert!(ready(thermal.set_fan_curve(Some(ramp()))).is_err());
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: false,
+                curve: None
+            })
+        );
+        assert!(rig.store.get("fan_curve_followed").is_none());
+    }
+
+    #[test]
+    fn a_refused_new_curve_leaves_the_one_running() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        rig.refuse(|write| matches!(write, FanWrite::Rpm(..)));
+        assert!(ready(thermal.set_fan_curve(Some(curve(&[(30, 50), (60, 100)])))).is_err());
+        assert_eq!(
+            ready(thermal.fan_curve()),
+            Ok(CurveSetting {
+                following: true,
+                curve: Some(ramp())
+            })
+        );
+    }
+
+    #[test]
+    fn a_hand_back_the_ec_refuses_leaves_the_curve_running() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        rig.refuse(|write| matches!(write, FanWrite::Auto(_)));
+        assert!(ready(thermal.set_fan_curve(None)).is_err());
+        assert!(ready(thermal.fan_curve()).unwrap().following);
+        assert!(rig.store.get("fan_curve_followed").is_some());
+    }
+
+    #[test]
+    fn every_tick_writes_again_and_steps_toward_a_new_speed() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        rig.ec.fan_writes();
+        fans.tick().unwrap();
+        let held = rpm_at(&ramp(), READ_CELSIUS);
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Rpm(0, held)]);
+        rig.ec.read_kelvin(HOTTER_KELVIN);
+        fans.tick().unwrap();
+        let stepped = ramp().percent_at(READ_CELSIUS) + 10;
+        assert!(stepped < ramp().percent_at(HOTTER_CELSIUS));
+        let rpm = speeds(BOARD).unwrap().rpm(stepped);
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Rpm(0, rpm)]);
+    }
+
+    #[test]
+    fn with_no_reading_to_steer_by_the_fans_go_back_to_the_ec() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        rig.ec.fan_writes();
+        rig.ec.sensors.lock().unwrap()[0] = 0xfe;
+        thermal.fans().unwrap().tick().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(ready(thermal.fan_curve()).unwrap().following);
+    }
+
+    #[test]
+    fn a_release_hands_the_fans_back_and_keeps_the_switch_for_the_next_daemon() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        rig.ec.fan_writes();
+        thermal.fans().unwrap().release().unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(ready(thermal.set_fan_curve(Some(curve(&[(30, 0), (60, 100)])))).is_err());
+        assert_eq!(rig.ec.fan_writes(), []);
+        assert!(rig.store.get("fan_curve_followed").is_some());
+    }
+
+    #[test]
+    fn a_daemon_starting_with_the_switch_on_takes_the_curve_up() {
+        let rig = Rig::new(Vents::default());
+        ready(rig.daemon().set_fan_curve(Some(ramp()))).unwrap();
+        rig.ec.fan_writes();
+        let next = rig.daemon();
+        assert!(ready(next.fan_curve()).unwrap().following);
+        next.fans().unwrap().tick().unwrap();
+        let rpm = rpm_at(&ramp(), READ_CELSIUS);
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Rpm(0, rpm)]);
+    }
+
+    #[test]
+    fn a_daemon_starting_with_the_switch_on_and_no_curve_offered_hands_the_fans_back() {
+        let rig = Rig::new(Vents::default());
+        ready(rig.daemon().set_fan_curve(Some(ramp()))).unwrap();
+        let undriven = Rig {
+            store: rig.store.clone(),
+            ec: Arc::new(Vents {
+                drives: false,
+                ..Vents::default()
+            }),
+        };
+        let next = undriven.daemon();
+        assert_eq!(undriven.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(!next.fans().unwrap().curve_active());
+    }
+
+    #[test]
+    fn a_daemon_starting_with_the_switch_off_writes_nothing() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        ready(thermal.set_fan_curve(None)).unwrap();
+        rig.ec.fan_writes();
+        assert!(!rig.daemon().fans().unwrap().curve_active());
+        assert_eq!(rig.ec.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_curve_is_kept_through_a_sleep_and_its_ticks_paused() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        rig.ec.fan_writes();
+        let now = Instant::now();
+        fans.suspend_at(now).unwrap();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        fans.tick_at(now + Duration::from_secs(30)).unwrap();
+        assert_eq!(rig.ec.fan_writes(), []);
+        assert!(ready(thermal.fan_curve()).unwrap().following);
+        fans.tick_at(now + Duration::from_mins(2)).unwrap();
+        let rpm = rpm_at(&ramp(), READ_CELSIUS);
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Rpm(0, rpm)]);
+    }
+
+    #[test]
+    fn a_resume_takes_a_paused_curves_fans_back_at_once() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        fans.suspend().unwrap();
+        rig.ec.fan_writes();
+        fans.resume().unwrap();
+        let rpm = rpm_at(&ramp(), READ_CELSIUS);
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Rpm(0, rpm)]);
+        fans.resume().unwrap();
+        assert_eq!(rig.ec.fan_writes(), []);
+    }
+
+    #[test]
+    fn a_sleep_with_no_curve_writes_nothing() {
+        let rig = Rig::new(Vents::default());
+        rig.daemon().fans().unwrap().suspend().unwrap();
+        assert_eq!(rig.ec.fan_writes(), []);
+    }
+
+    #[test]
+    fn the_same_curve_asked_for_again_ends_a_pause_and_writes_nothing() {
+        let rig = Rig::new(Vents::default());
+        let thermal = rig.daemon();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        let fans = thermal.fans().unwrap();
+        let now = Instant::now();
+        fans.suspend_at(now).unwrap();
+        rig.ec.fan_writes();
+        ready(thermal.set_fan_curve(Some(ramp()))).unwrap();
+        assert_eq!(rig.ec.fan_writes(), []);
+        fans.tick_at(now).unwrap();
+        assert_eq!(rig.ec.fan_writes().len(), 1);
+    }
+
+    #[test]
+    fn a_curve_is_stored_and_read_back_and_a_bad_one_is_not() {
+        let stored = ramp().stored();
+        assert_eq!(stored, "40/0,80/100");
+        assert_eq!(FanCurve::from_stored(&stored), Some(ramp()));
+        for bad in ["", "40/0", "40/0,80/90", "40/0,x/100", "40/0,110/100"] {
+            assert_eq!(FanCurve::from_stored(bad), None, "{bad:?}");
+        }
+        let store = Arc::new(Memory::default());
+        store.set("fan_curve", Some("40/0,80/90".into()));
+        store.set("fan_curve_followed", Some("true".into()));
+        let rig = Rig {
+            store,
+            ec: Arc::new(Vents::default()),
+        };
+        let thermal = rig.daemon();
+        assert_eq!(rig.ec.fan_writes(), [FanWrite::Auto(0)]);
+        assert!(!thermal.fans().unwrap().curve_active());
     }
 }

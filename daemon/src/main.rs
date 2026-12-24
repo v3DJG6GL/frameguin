@@ -3,15 +3,16 @@
 //! Owns io.github.valeronm.Frameguin on the system bus and reaches the
 //! machine through `frameguin_hardware`. Setters require the polkit
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
-//! minutes, which the fingerprint blink's switch holds off; D-Bus
-//! activation restarts it on demand.
+//! minutes, which a followed fan curve and the fingerprint blink's switch
+//! hold off; D-Bus activation restarts it on demand.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use frameguin_daemon::{fingerprint, root, stop};
+use frameguin_daemon::{curve, fingerprint, root, stop};
 use frameguin_hardware::device;
 use frameguin_hardware::device::power_led::PowerLed;
+use frameguin_hardware::device::thermal::Thermal;
 use zbus::Connection;
 
 const IDLE_EXIT: Duration = Duration::from_mins(5);
@@ -26,9 +27,16 @@ fn main() -> zbus::Result<()> {
         .inspect_err(|e| eprintln!("could not hold the stop signals: {e}"))
         .ok();
     let blink = detected.devices.power_led.as_ref().map(PowerLed::blink);
+    let fans = detected.devices.thermal.as_ref().and_then(Thermal::fans);
     if let Some(signals) = stop_signals {
-        let blink = blink.clone();
-        stop::release_on_stop(signals, move || fingerprint::release(blink.as_ref()))?;
+        let (blink, fans) = (blink.clone(), fans.clone());
+        stop::release_on_stop(signals, move || {
+            curve::release(fans.as_ref());
+            fingerprint::release(blink.as_ref());
+        })?;
+    }
+    if let Some(fans) = &fans {
+        curve::follow(fans.clone(), last_used.clone())?;
     }
     // Started whatever the switch says: it watches the switch, and listens
     // to the reader only once it is on.
@@ -46,8 +54,9 @@ fn main() -> zbus::Result<()> {
     loop {
         std::thread::sleep(Duration::from_mins(1));
         if clock.lock().unwrap().elapsed() > IDLE_EXIT {
-            // The blink's switch keeps the clock fresh, so there is nothing
-            // to release unless that has failed.
+            // A curve and the blink's switch keep the clock fresh, so there
+            // is nothing to release unless that has failed.
+            curve::release(fans.as_ref());
             fingerprint::release(blink.as_ref());
             return Ok(());
         }

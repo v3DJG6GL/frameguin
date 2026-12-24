@@ -4,8 +4,9 @@
 use frameguin_contract::{
     Attached, BatteryCondition, BatteryFeature, BatteryInfo, Board, ChargeCurrentLimit,
     ChargeLimiter, ChargingLedFeature, ChargingLedSide, ChassisFeature, ChassisState, ClickForce,
-    DeckMode, DeckState, ExtenderState, FanDuty, Identity, PortSet, PortState, PowerLedFeature,
-    PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout, ThermalState, Thresholds, Throttle,
+    CurveSetting, DeckMode, DeckState, ExtenderState, FanCurve, FanDuty, Identity, PortSet,
+    PortState, PowerLedFeature, PowerLedLevel, PrivacyState, ThermalFeature, ThermalLayout,
+    ThermalState, Thresholds, Throttle,
 };
 
 use crate::{BUS_NAME, OBJECT_PATH};
@@ -172,6 +173,8 @@ pub trait Thermal {
     async fn get_throttle(&self) -> zbus::Result<Throttle>;
     async fn get_fan_shift(&self) -> zbus::Result<Option<i16>>;
     async fn set_fan_shift(&self, degrees: i16) -> zbus::Result<()>;
+    async fn get_fan_curve(&self) -> zbus::Result<CurveSetting>;
+    async fn set_fan_curve(&self, curve: Option<FanCurve>) -> zbus::Result<()>;
 }
 
 /// Absent from the bus on a machine that is not a Framework one, or whose USB

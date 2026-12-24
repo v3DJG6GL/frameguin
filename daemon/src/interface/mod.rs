@@ -27,7 +27,7 @@ use frameguin_contract::DeviceResult;
 use frameguin_hardware::device::Devices;
 use frameguin_hardware::device::battery::Battery;
 use frameguin_hardware::device::power_led::PowerLed;
-use frameguin_hardware::device::thermal::Thermal;
+use frameguin_hardware::device::thermal::{Fans, Thermal};
 use frameguin_hardware::device::touchpad::Touchpad;
 use frameguin_hardware::device::touchscreen::Touchscreen;
 use frameguin_hardware::restore::Restorable;
@@ -129,6 +129,34 @@ pub(crate) async fn suspend_blink(server: &ObjectServer) -> DeviceResult<()> {
     };
     let outcome = power_led.get().await.device().blink().suspend().await;
     outcome.inspect_err(|e| eprintln!("could not hand the power LED back for a sleep: {e}"))
+}
+
+/// Hands a followed curve's fans back for a sleep; a machine with no curve to
+/// follow has none.
+pub(crate) async fn suspend_fans(server: &ObjectServer) -> DeviceResult<()> {
+    let Some(fans) = fans(server).await else {
+        return Ok(());
+    };
+    fans.suspend()
+        .inspect_err(|e| eprintln!("could not hand the fans back for a sleep: {e}"))
+}
+
+/// Takes a curve paused for a sleep up again at once, whether or not the
+/// restore switch is on: the curve is the daemon's own, not a wanted value.
+pub(crate) async fn resume_fans(server: &ObjectServer) -> DeviceResult<()> {
+    let Some(fans) = fans(server).await else {
+        return Ok(());
+    };
+    fans.resume()
+        .inspect_err(|e| eprintln!("could not take the fan curve up after a sleep: {e}"))
+}
+
+async fn fans(server: &ObjectServer) -> Option<Fans> {
+    let thermal = server
+        .interface::<_, Served<Thermal>>(OBJECT_PATH)
+        .await
+        .ok()?;
+    thermal.get().await.device().fans()
 }
 
 /// Lets a blink start again after a sleep, whether or not the switch is on:
