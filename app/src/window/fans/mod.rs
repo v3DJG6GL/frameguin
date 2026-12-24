@@ -334,6 +334,13 @@ impl Group {
             }
             Err(e) => ui.toast_error("Reading the fan start", e),
         }
+        // Asked again on each load until a read succeeds, the thresholds
+        // being fixed for the run.
+        if self.listened.borrow().is_none()
+            && let Some(thresholds) = listened_to(control).await
+        {
+            self.listened.replace(Some(thresholds));
+        }
         if !control.has(ThermalFeature::FanCurve) {
             return;
         }
@@ -343,13 +350,6 @@ impl Group {
                 values.fan_curve = Some(setting);
             }
             Err(e) => ui.toast_error("Reading the fan curve", e),
-        }
-        // Asked again on each load until a read succeeds, the thresholds
-        // being fixed for the run.
-        if self.listened.borrow().is_none()
-            && let Some(thresholds) = listened_to(control).await
-        {
-            self.listened.replace(Some(thresholds));
         }
     }
 
